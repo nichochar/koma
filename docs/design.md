@@ -36,7 +36,7 @@ Use [Inter](https://rsms.me/inter/) Regular at weight 400 and optical size 14 fo
 - Reserve Pollen or the chosen accent for the primary action, the active frame, edit feedback and precise indicators such as the angle needle. Buttons that switch modes use the same gray selection treatment across palettes.
 - Grid uses the same selected surface for All and Picks as the view switcher. AppKit supplies the radio buttons' keyboard and accessibility behavior.
 
-The inspector uses 20 points of horizontal padding. Actions are 32 points high. Segments sit 2 points inside a 32-point track. Give labeled actions at least 12 points on each side of the whole group. Below 1120 points, drop the switcher icons and Save shortcut together. Keep all four labels visible. A 6-point gap separates related actions. Section spacing moves from 20 to 16 points in compact windows. Component corners use a 6-point radius and 0.75-point borders.
+The inspector uses 20 points of horizontal padding. Actions are 32 points high. Segments sit 2 points inside a 32-point track. Give labeled actions at least 12 points on each side of the whole group. Align the toolbar divider with the inspector edge, even when switching to a view that hides the inspector. Let the Save button use the available width and hide its shortcut when space is tight. Below 1120 points, drop the switcher icons and keep all four labels visible. A 6-point gap separates related actions. Section spacing moves from 20 to 16 points in compact windows. Component corners use a 6-point radius and 0.75-point borders.
 
 ## Review changes
 

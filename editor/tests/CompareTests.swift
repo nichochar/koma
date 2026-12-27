@@ -43,7 +43,7 @@ struct CompareTests {
 
     // Check the same display lists the renderer and mouse handling use.
     private static func checkControls() {
-        for width in [940, 941, 980, 1024, 1080, 1119, 1120, 1121, 1152, 1280, 1512, 2560] {
+        for width in [940, 941, 980, 1024, 1080, 1119, 1120, 1121, 1152, 1256, 1280, 1297, 1298, 1320, 1512, 2560] {
             for height in [640, 739, 740, 832, 982] {
                 var reference: [Int32: CGRect]?
                 for view in Workspace.allCases {

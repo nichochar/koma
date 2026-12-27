@@ -108,21 +108,24 @@ pub fn first_visible(width: f64, first: i32, index: i32, count: i32) -> i32 {
 
 // Three fixed groups. Their positions depend on the window width only.
 // Remove decorative glyphs before taking space from labels or hit targets.
-priv fn toolbar(w: f64, mut items: [Item], mut n: u64) {
+priv fn toolbar(w: f64, split: f64, mut items: [Item], mut n: u64) {
     let compact = w < 1120.0
     let crop = span(36.0, !compact)
     let adjust = span(46.0, !compact)
     let compare = span(62.0, !compact)
     let grid = span(32.0, !compact)
     let track = crop + adjust + compare + grid + 4.0
-    let save = span(if compact { 60.0 } else { 90.0 }, false)
-    let all = span(62.0, false)
-    let save_x = w - INSET - save
-    let all_x = save_x - GAP - all
-    let focus_x = all_x - 10.0 - CONTROL
-    let eye_x = focus_x - CONTROL - 2.0
-    let redo_x = eye_x - 12.0 - CONTROL
+    // Center the separator between the two pairs of icon buttons. Save
+    // absorbs the remaining space and drops its key hint before its padding.
+    let redo_x = split - GAP - CONTROL
     let undo_x = redo_x - 2.0 - CONTROL
+    let eye_x = split + 1.0 + GAP
+    let focus_x = eye_x + CONTROL + 2.0
+    let all_x = focus_x + CONTROL + GAP
+    let all = span(60.0, false)
+    let save_x = all_x + all + GAP
+    let save = w - INSET - save_x
+    let shortcut = if save >= span(60.0 + GAP + 20.0, false) { 1.0 } else { 0.0 }
     let start = ((w - track) / 2.0).floor().min(undo_x - 12.0 - track)
     let y = (HEADER - CONTROL) / 2.0
     let tab = (HEADER - SEGMENT) / 2.0
@@ -141,11 +144,11 @@ priv fn toolbar(w: f64, mut items: [Item], mut n: u64) {
     place_item(mut items, mut n, 18, 5, x + crop + adjust + compare, tab, grid, SEGMENT, icons)
     place_item(mut items, mut n, 2, 1, undo_x, y, CONTROL, CONTROL, 0.0)
     place_item(mut items, mut n, 3, 1, redo_x, y, CONTROL, CONTROL, 0.0)
-    place_item(mut items, mut n, 0, 3, eye_x - 6.0, 19.0, 1.0, 22.0, 0.0)
+    place_item(mut items, mut n, 0, 3, split, 19.0, 1.0, 22.0, 0.0)
     place_item(mut items, mut n, 4, 1, eye_x, y, CONTROL, CONTROL, 0.0)
     place_item(mut items, mut n, 5, 1, focus_x, y, CONTROL, CONTROL, 0.0)
     place_item(mut items, mut n, 17, 1, all_x, y, all, CONTROL, 0.0)
-    place_item(mut items, mut n, 6, 1, save_x, y, save, CONTROL, icons)
+    place_item(mut items, mut n, 6, 1, save_x, y, save, CONTROL, shortcut)
     place_item(mut items, mut n, 0, 3, 0.0, HEADER - 1.0, w, 1.0, 0.0)
 }
 
@@ -156,15 +159,17 @@ pub fn layout(s: Screen, mut out: [Item]) -> i32 {
     let h = s.height
     let top = HEADER
     let bottom = h - (if h < 740.0 { 84.0 } else { 92.0 })
-    let panel = if s.focus != 0 { w } else { w - (w * 0.23).round().min(304.0).max(272.0) }
+    // Keep the same split in the toolbar even when the inspector is hidden.
+    let split = w - (w * 0.23).round().min(304.0).max(272.0)
     place_item(mut out, mut count, 0, 0, 0.0, 0.0, w, h, 0.0)
-    toolbar(w, mut out, mut count)
+    toolbar(w, split, mut out, mut count)
     if s.count == 0 {
         place_item(mut out, mut count, 0, 2, w / 2.0 - 220.0, h / 2.0 - 105.0, 440.0, 110.0, 6.0)
         place_item(mut out, mut count, 9, 1, w / 2.0 - 79.0, h / 2.0 + 34.0, 158.0, 42.0, 1.0)
     } else if s.mode == 2 {
         review_layout(s, mut out, mut count)
     } else if s.mode != 3 {
+        let panel = if s.focus != 0 { w } else { split }
         let end = if s.focus != 0 { h } else { bottom }
         place_item(mut out, mut count, 80, 4, 0.0, top, panel, end - top - 38.0, 0.0)
         place_item(mut out, mut count, 0, 12, 20.0, end - 38.0, panel - 40.0, 38.0, 0.0)
@@ -199,4 +204,24 @@ test "filmstrip keeps the selected image visible at either end" {
     assert first_visible(1020.0, 0, 32, 33) == 23
     assert first_visible(1020.0, 23, 1, 33) == 1
     assert first_visible(1020.0, 4, 1, 2) == 0
+}
+
+test "the toolbar divider and inspector edge stay on one column during resize" {
+    let s = Screen { width: 940.0, height: 818.0, mode: 0, outline: 0, count: 1, index: 0, first: 0, focus: 0 }
+    let empty = Item { id: 0, kind: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, value: 0.0 }
+    let items: [Item; 96] = [empty; 96]
+    for width in 940..1537 {
+        s.width = width.to_f64()
+        let size = layout(s, mut items)
+        let divider = -1.0
+        let edge = -1.0
+        for i in 0..size.to_u64() {
+            let t = items[i]
+            if t.kind == 3 && t.w == 1.0 && t.x > s.width / 2.0 {
+                if t.y < HEADER { divider = t.x }
+                if t.y == HEADER { edge = t.x }
+            }
+        }
+        assert divider > 0.0 && divider == edge
+    }
 }
