@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent setup — Koma</title>
+<meta name="description" content="Connect a vision agent to Koma with MCP. Get the Codex command, review skill and first-open help.">
+<meta property="og:title" content="Agent setup — Koma">
+<meta property="og:description" content="Connect a vision agent to Koma with MCP. Get the Codex command, review skill and first-open help.">
+<meta property="og:image" content="https://getkoma.pages.dev/assets/koma-compare.jpg?v=1.5.0">
+<link rel="icon" href="/assets/koma.png">
+<link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css?v=2">
+<script defer src="/site.js?v=2"></script>
+</head>
+<body id="top">
+<header class="wrap">
+  <a href="/" class="brand" aria-label="Koma home">
+    <svg viewBox="0 0 103 103" width="33" height="33" fill="currentColor" aria-hidden="true">
+      <path d="M0 37V4L4 0H38L33 5H5V32ZM64 102H99L103 98V66L98 70V97H69Z"/>
+      <path opacity=".55" d="M40 51L58 40 91 87H69L44 57Z"/>
+      <path d="M12 24L33 13V52L66 13H90L55 55 33 69V87H12Z"/>
+    </svg>Koma
+  </a>
+  <nav aria-label="Main">
+    <a href="/preview">App preview</a>
+    <a href="/setup" aria-current="page">Agent setup</a>
+  </nav>
+</header>
+<main class="setup wrap">
+  <h1>Connect your <em>agent.</em></h1>
+  <p>For Codex, put Koma in Applications and run this in Terminal.</p>
+  <div class="code"><code id="command">codex mcp add koma -- /Applications/Koma.app/<wbr>Contents/<wbr>MacOS/<wbr>koma-mcp mcp</code><button id="copy" hidden>Copy</button></div>
+  <span class="sr-only" role="status" id="status"></span>
+  <p>Open a folder in Koma. In a new chat, try <q>Crop each photo and show me the changes.</q></p>
+  <p class="privacy">Koma starts in Drafts Only. Your agent may send previews, filenames and notes to its model provider.</p>
+  <div class="related">
+    <a href="https://github.com/nichochar/koma/blob/main/editor/Automation.md#connect-a-client">Other MCP clients ↗</a>
+    <a href="/download/v1.5.0/koma-review.zip" download>Codex review skill ↓</a>
+  </div>
+  <section id="install">
+    <h2>First time opening Koma?</h2>
+    <p>Unzip the download and drag Koma to Applications. Koma is ad-hoc signed and hasn’t been notarized by Apple. If macOS blocks it, <a href="https://github.com/nichochar/koma/releases/download/v1.5.0/SHA256SUMS">verify the checksums</a> and follow <a href="https://support.apple.com/en-us/102445">Apple’s guide</a> only if you trust the download.</p>
+    <a class="download" href="/download/v1.5.0/Koma-macOS-arm64.zip" download>
+      <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 10V2h8m8 24h8v-8"/><path class="arrow" d="M14 4v16m-6-6 6 6 6-6"/>
+      </svg>
+      Download for Mac
+    </a>
+  </section>
+</main>
+<footer class="utility">
+  <nav class="wrap footlinks" aria-label="More">
+    <a href="https://github.com/nichochar/koma/releases/tag/v1.5.0">Koma 1.5.0 ↗</a>
+    <a href="https://github.com/nichochar/koma/blob/main/docs/photography.md">Photo credits ↗</a>
+    <a href="https://github.com/nichochar/koma">GitHub ↗</a>
+    <a href="#top" class="up" aria-label="Back to top">↑</a>
+  </nav>
+</footer>
+</body>
+</html>
