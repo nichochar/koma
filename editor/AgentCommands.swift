@@ -86,51 +86,76 @@ private struct Params {
         if let field = input.keys.sorted().first { throw CommandError("Unexpected argument: \(field)") }
     }
 
+    private static let tones = ["exposure", "contrast", "highlights", "shadows", "warmth", "saturation"]
+
+    // Preserve missing, invalid and explicitly zero values across the ABI.
+    // Blood resolves conflicting fields and rejects invalid numbers in edit order.
+    private mutating func choice(_ key: String, _ names: [String]) -> Int32 {
+        guard let field = input.removeValue(forKey: key) else { return 0 }
+        guard let name = field as? String, !name.isEmpty else { return -1 }
+        guard let index = names.firstIndex(of: name) else { return -2 }
+        return Int32(index + 1)
+    }
+
+    private static func decodedNumber(_ value: Any) -> Double {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return .nan }
+        return number.doubleValue
+    }
+
+    private mutating func decodeQuad(_ key: String) -> (Int32, Double, Double, Double, Double) {
+        guard let field = input.removeValue(forKey: key) else { return (0, 0, 0, 0, 0) }
+        guard let values = field as? [Any], values.count == 4 else { return (-1, 0, 0, 0, 0) }
+        return (4, Self.decodedNumber(values[0]), Self.decodedNumber(values[1]),
+                Self.decodedNumber(values[2]), Self.decodedNumber(values[3]))
+    }
+
+    private mutating func decodeScalar(_ key: String, bit: Int32, mask: inout Int32) -> Double {
+        guard let field = input.removeValue(forKey: key) else { return 0 }
+        mask |= 1 << bit
+        return Self.decodedNumber(field)
+    }
+
     mutating func proposed(for doc: Draft) throws -> iris_Recipe {
-        var r = doc.revision
-        let reset = try text("reset", ["crop", "adjustments", "all"])
-        let turn = try text("turn", ["left", "right"])
-        let angle = try scalar("angle", -44.9...44.9)
-        let horizon = try coordinates("horizon")
-        if reset == "all" || reset == "crop" { r = r.changed(13, 0) }
-        if reset == "all" || reset == "adjustments" { r = r.changed(13, 1) }
-        if let turn { r = r.changed(turn == "left" ? 32 : 33) }
-        if let angle { r = r.changed(30, angle) }
-        if let h = horizon {
-            guard angle == nil, turn == nil, reset == nil, input["crop"] == nil, input["aspect"] == nil,
-                iris_horizon(&r, h[0], h[1], h[2], h[3])
-            else {
-                throw CommandError(
-                    "Trace a longer line on the edited preview. Apply other geometry changes separately.")
-            }
+        var p = iris_Proposal()
+        p.reset = choice("reset", ["crop", "adjustments", "all"])
+        p.turn = choice("turn", ["left", "right"])
+        p.aspect = choice("aspect", ["free", "original", "1:1", "3:2", "4:5", "16:9", "2:3", "5:4", "9:16", "swap"])
+        (p.horizon, p.ax, p.ay, p.bx, p.by) = decodeQuad("horizon")
+        (p.crop, p.left, p.top, p.width, p.height) = decodeQuad("crop")
+        p.angle = decodeScalar("angle", bit: 6, mask: &p.mask)
+        p.exposure = decodeScalar(Self.tones[0], bit: 0, mask: &p.mask)
+        p.contrast = decodeScalar(Self.tones[1], bit: 1, mask: &p.mask)
+        p.highlights = decodeScalar(Self.tones[2], bit: 2, mask: &p.mask)
+        p.shadows = decodeScalar(Self.tones[3], bit: 3, mask: &p.mask)
+        p.warmth = decodeScalar(Self.tones[4], bit: 4, mask: &p.mask)
+        p.saturation = decodeScalar(Self.tones[5], bit: 5, mask: &p.mask)
+        p.grid_x = Double(doc.grid?.width ?? 1)
+        p.grid_y = Double(doc.grid?.height ?? 1)
+        var recipe = doc.revision
+        let status = iris_propose(&recipe, &p)
+        switch status {
+        case 0:
+            try finish()
+            return recipe
+        case 1: throw CommandError("Invalid reset.")
+        case 2: throw CommandError("Invalid turn.")
+        case 3: throw CommandError("angle must be a number in -44.9...44.9.")
+        case 4: throw CommandError("horizon requires 4 normalized values.")
+        case 5: throw CommandError("horizon must be a number in 0.0...1.0.")
+        case 6: throw CommandError("Trace a longer line on the edited preview. Apply other geometry changes separately.")
+        case 7: throw CommandError("crop requires 4 normalized values.")
+        case 8: throw CommandError("crop must be a number in 0.0...1.0.")
+        case 9: throw CommandError("Crop must fit the current frame. Use normalized [left, top, width, height].")
+        case 10: throw CommandError("Invalid aspect.")
+        case 11: throw CommandError("Unknown aspect ratio.")
+        case 12...17:
+            let name = Self.tones[Int(status - 12)]
+            let range = status == 12 ? "-2.0...2.0" : "-100.0...100.0"
+            throw CommandError("\(name) must be a number in \(range).")
+        default:
+            try finish()
+            throw CommandError("The resulting crop leaves the rotated image.")
         }
-        if let c = try coordinates("crop") {
-            guard iris_region(&r, c[0], c[1], c[2], c[3]) else {
-                throw CommandError("Crop must fit the current frame. Use normalized [left, top, width, height].")
-            }
-        }
-        if let aspect = try text("aspect") {
-            let names = ["free", "original", "1:1", "3:2", "4:5", "16:9"]
-            let flipped = ["2:3": "3:2", "5:4": "4:5", "9:16": "16:9"]
-            if aspect == "swap" {
-                r = r.changed(12)
-            } else if let i = names.firstIndex(of: flipped[aspect] ?? aspect) {
-                r.flip = flipped[aspect] == nil ? 0 : 1
-                r = r.changed(Int32(20 + i))
-            } else {
-                throw CommandError("Unknown aspect ratio.")
-            }
-        }
-        for (i, key) in ["exposure", "contrast", "highlights", "shadows", "warmth", "saturation"].enumerated() {
-            if let value = try scalar(key, i == 0 ? -2...2 : -100...100) { r = r.changed(Int32(50 + i), value) }
-        }
-        try finish()
-        if r.edit.crop != doc.revision.edit.crop {
-            let grid = r.edit.tone == Tone() ? doc.grid : nil
-            iris_snap(&r, Double(grid?.width ?? 1), Double(grid?.height ?? 1))
-        }
-        guard iris_valid(&r) else { throw CommandError("The resulting crop leaves the rotated image.") }
-        return r
     }
 }
 
@@ -268,17 +293,30 @@ final class AgentCommands {
 
     private func settings(_ value: iris_Recipe, doc: Draft) -> Fields {
         var r = value
-        let plan = iris_save_plan(&r, Double(doc.grid?.width ?? 0), Double(doc.grid?.height ?? 0))
+        let format = PhotoFormat.forURL(doc.record.url) ?? .jpeg
+        let plan = format.savePlan(&r, Double(doc.grid?.width ?? 0), Double(doc.grid?.height ?? 0))
+        let output: String
+        if plan == 0 { output = "original" }
+        else if format == .jpeg { output = plan == 1 ? "lossless_eligible" : "jpeg_98" }
+        else if format.isCompanion { output = "tiff_companion" }
+        else { output = doc.record.url.pathExtension.lowercased() }
         return [
             "crop_pixels": [r.x, r.y, r.w, r.h], "clockwise_degrees": r.angle, "straighten": r.number(30),
             "aspect_lock": iris_ratio(&r, r.lock), "exposure": r.exposure, "contrast": r.contrast,
             "highlights": r.highlights, "shadows": r.shadows, "warmth": r.warmth, "saturation": r.saturation,
-            "output": ["original", "lossless_eligible", "jpeg_98"][Int(plan)],
+            "output": output,
         ]
     }
 
     private func reviewFields(_ note: ReviewNote) -> Fields {
         ["reason": note.reason, "pick": note.pick]
+    }
+
+    private func formatFields(_ file: URL) -> Fields {
+        guard let format = PhotoFormat.forURL(file) else { return [:] }
+        let name = file.lastPathComponent
+        return ["format": format.label, "save_mode": format.isCompanion ? "companion" : "in_place",
+                "output_filename": format.isCompanion ? name + ".koma.tif" : name]
     }
 
     private func draftFields(_ doc: Draft) -> Fields {
@@ -287,6 +325,7 @@ final class AgentCommands {
             "unsaved": doc.dirty, "has_saved_edit": doc.record.edit != nil,
             "can_undo": !doc.undo.isEmpty, "can_redo": !doc.redo.isEmpty,
         ]
+        fields.merge(formatFields(doc.record.url)) { _, value in value }
         if let note = doc.review { fields["review"] = reviewFields(note) }
         return fields
     }
@@ -317,7 +356,7 @@ final class AgentCommands {
             s["filename"] = current.lastPathComponent
             s["index"] = e.index + 1
         }
-        if e.problem != nil { s["problem"] = "Could not load this JPEG. See the Koma window." }
+        if e.problem != nil { s["problem"] = "Could not load this photo. See the Koma window." }
         if let doc = e.draft {
             if let point = e.zoom {
                 let r = doc.revision
@@ -351,6 +390,7 @@ final class AgentCommands {
             let file = editor.files[i]
             let doc = editor.drafts[file]
             var row: Fields = ["index": i + 1, "filename": file.lastPathComponent, "unsaved": doc?.dirty == true]
+            row.merge(formatFields(file)) { _, value in value }
             if let note = doc?.review { row["review"] = reviewFields(note) }
             return row
         }
@@ -580,7 +620,7 @@ final class AgentCommands {
             }
             return
         }
-        guard !e.files.isEmpty else { throw CommandError("Open a folder of JPEGs in Koma first.") }
+        guard !e.files.isEmpty else { throw CommandError("Open a folder of photos in Koma first.") }
         if tool == "iris_list" || tool == "iris_contact_sheet" {
             let start = try p.integer("start", 1...e.files.count) ?? 1
             let sheet = tool == "iris_contact_sheet"
@@ -622,7 +662,7 @@ final class AgentCommands {
             return
         }
         guard let doc = e.draft, let pixels = e.preview else {
-            throw CommandError("Selected JPEG is unavailable. Check iris_state.")
+            throw CommandError("Selected photo is unavailable. Check iris_state.")
         }
         let sourceSize = CGSize(width: doc.info.width, height: doc.info.height)
         switch tool {
@@ -708,7 +748,7 @@ final class AgentCommands {
         case "iris_save", "iris_restore":
             guard !draftsOnly else { throw CommandError("Agents are limited to drafts in the Koma Agents menu.") }
             guard let filename = try p.text("filename"), filename == e.current?.lastPathComponent else {
-                throw CommandError("Provide the exact selected JPEG filename.")
+                throw CommandError("Provide the exact selected source filename.")
             }
             let restore = tool == "iris_restore"
             let advance = restore ? false : try p.bool("advance") ?? false
@@ -729,9 +769,9 @@ final class AgentCommands {
                     reply(["error": error.localizedDescription])
                     return
                 }
-                self.settled(
-                    reply, ticket: e.token,
-                    extra: [restore ? "restored" : "saved": filename, "lossless": doc.record.lossless])
+                var details: Fields = [restore ? "restored" : "saved": filename, "lossless": doc.record.lossless]
+                if !restore { details["saved_as"] = doc.record.outputURL.lastPathComponent }
+                self.settled(reply, ticket: e.token, extra: details)
             }
         default: throw CommandError("Unknown Koma command.")
         }
@@ -830,7 +870,14 @@ private final class ContactFrames {
         if let frame = cache.object(forKey: url as NSURL), frame.version == stamp, frame.edit == edit {
             return frame.image
         }
-        guard var thumb = try? Imaging.load(url, maxPixel: edit == nil ? 480 : 1024) else { return nil }
+        // A saved RAW edit lives beside its source. Resolve the verified
+        // companion off the main thread, even before the first selection.
+        let display: URL
+        if edit == nil, PhotoFormat.forURL(url)?.isCompanion == true, Archive.mayHaveEdit(url) {
+            guard let record = try? Archive.open(url) else { return nil }
+            display = record.thumbnailURL
+        } else { display = url }
+        guard var thumb = try? Imaging.load(display, maxPixel: edit == nil ? 480 : 1024) else { return nil }
         if let edit {
             guard let result = try? AgentImages.previewFrame(
                 thumb, sourceSize: size, edit: edit, kind: "edited", maxPixel: 480)

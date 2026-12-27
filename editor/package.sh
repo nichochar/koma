@@ -7,10 +7,9 @@ mkdir -p "$out"
 stage="$(mktemp -d "$PWD/.local/pack.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 KOMA_APP_PATH="$stage/Koma.app" editor/build.sh test
-mkdir -p "$stage/koma-review"/{scripts,agents}
+mkdir -p "$stage/koma-review"/agents
 cp skills/koma-review/SKILL.md "$stage/koma-review/"
 cp skills/koma-review/agents/openai.yaml "$stage/koma-review/agents/"
-cp skills/koma-review/scripts/koma.py "$stage/koma-review/scripts/"
 (
     cd "$stage"
     ditto -c -k --keepParent --norsrc --noextattr --noqtn Koma.app Koma-macOS-arm64.zip

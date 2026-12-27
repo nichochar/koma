@@ -7,20 +7,33 @@ import UniformTypeIdentifiers
 // Fast invalidation for decoded previews. Saves always use the full, locked
 // fingerprint checks below, including fresh SHA-256 digests.
 struct PreviewStamp: Equatable {
-    private let identity: FileIdentity
-    private let seconds: Int
-    private let nanos: Int
+    private struct Version: Equatable {
+        let identity: FileIdentity
+        let seconds: Int
+        let nanos: Int
+    }
+    private let primary: Version
+    private let companion: Version?
 
-    init?(_ url: URL) {
+    private static func version(_ url: URL) -> Version? {
         let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var value = stat()
         guard fstat(fd, &value) == 0, value.st_mode & S_IFMT == S_IFREG else { return nil }
-        identity = FileIdentity(value)
-        seconds = value.st_ctimespec.tv_sec
-        nanos = value.st_ctimespec.tv_nsec
+        return Version(identity: FileIdentity(value), seconds: value.st_ctimespec.tv_sec,
+                       nanos: value.st_ctimespec.tv_nsec)
     }
+
+    init?(_ url: URL) {
+        guard let primary = Self.version(url) else { return nil }
+        self.primary = primary
+        companion = PhotoFormat.forURL(url)?.isCompanion == true ? Self.version(url.companionURL) : nil
+    }
+}
+
+private extension URL {
+    var companionURL: URL { appendingPathExtension("koma.tif") }
 }
 
 struct PhotoRecord {
@@ -31,6 +44,11 @@ struct PhotoRecord {
     let lossless: Bool
     var sourceDigest: String { (original ?? visible).digest }
 
+    var outputURL: URL { PhotoFormat.forURL(url)?.isCompanion == true ? url.companionURL : url }
+    var thumbnailURL: URL { edit == nil ? url : outputURL }
+
+    // A saved companion is the visible rendering and the selected photo
+    // itself is the original. With no companion the photo is the only file.
     fileprivate let visible: Fingerprint
     fileprivate let original: Fingerprint?
 }
@@ -40,7 +58,7 @@ enum ArchiveError: LocalizedError {
     case changed(URL)
     case collision(URL)
     case unrecognized(URL)
-    case invalidJPEG(URL)
+    case invalidRender(URL)
     case noSavedEdit(URL)
     case reviewTooLarge(URL)
     case recovery(URL)
@@ -49,15 +67,15 @@ enum ArchiveError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsafe(let url):
-            return "Koma requires a regular JPEG and real directories. Check \(url.path)."
+            return "Koma requires a regular photo file and real directories. Check \(url.path)."
         case .changed(let url):
             return "\(url.lastPathComponent) changed on disk. Reopen the photo before editing."
         case .collision(let url):
             return "Koma found conflicting archive data at \(url.path)."
         case .unrecognized(let url):
             return "Koma can't match \(url.lastPathComponent) to its archived original or a saved edit."
-        case .invalidJPEG(let url):
-            return "The renderer didn't produce a readable JPEG for \(url.lastPathComponent)."
+        case .invalidRender(let url):
+            return "The renderer didn't produce a readable image in the expected format for \(url.lastPathComponent)."
         case .noSavedEdit(let url):
             return "\(url.lastPathComponent) has no saved edit to annotate."
         case .reviewTooLarge(let url):
@@ -71,8 +89,6 @@ enum ArchiveError: LocalizedError {
 }
 
 enum Archive {
-    private static let metadataLimit = 64 * 1024
-
     static func open(_ url: URL) throws -> PhotoRecord {
         try inspect(Location(url), locked: LOCK_SH)
     }
@@ -106,44 +122,54 @@ enum Archive {
     ) throws -> PhotoRecord {
         let location = try Location(record.url)
         try location.shoot.lock(LOCK_EX)
+        guard let stamp = PreviewStamp(record.source) else { throw ArchiveError.changed(record.source) }
         try verify(record, at: location)
 
         let originals = try location.shoot.ensureDirectory(".originals")
         let recipes = try originals.ensureDirectory(".iris")
-        let stage = try Stage(parent: recipes)
+        let stage = try Stage(parent: recipes, location: location)
         let baseline = record.original ?? record.visible
-        let baselineParent = record.original == nil ? location.shoot : originals
+        var plan = iris_archive_plan(location.format.isCompanion, record.original != nil)
+        guard plan.ready else { throw ArchiveError.unsafe(location.url) }
+        let baselineParent = plan.from_archive ? originals : location.shoot
 
-        try stage.copy(from: baselineParent, name: location.name, expected: baseline, to: Stage.source)
+        try stage.copy(from: baselineParent, name: location.name, expected: baseline, to: stage.source)
+        // The same inode and change time span the locked digest check and
+        // snapshot. The render never reads the user's live source directly.
+        guard PreviewStamp(record.source) == stamp else { throw ArchiveError.changed(record.source) }
         try location.shoot.verifyPath()
         try stage.folder.verifyPath()
 
         let lossless = try render(
-            stage.folder.url.appendingPathComponent(Stage.source),
-            stage.folder.url.appendingPathComponent(Stage.output),
+            stage.folder.url.appendingPathComponent(stage.source),
+            stage.folder.url.appendingPathComponent(stage.output),
             edit
         )
         try stage.folder.verifyPath()
         try verify(record, at: location)
 
-        let rendered = try stage.validateRender(for: record.url, mode: record.visible.mode)
-        if record.original == nil {
-            let stagedOriginal = try stage.folder.read(Stage.source)
-            guard stagedOriginal.digest == baseline.digest else {
-                throw ArchiveError.changed(record.url)
+        let rendered = try stage.validateRender(for: location, mode: record.visible.mode)
+        let publish = iris_archive_publish(&plan, rendered.digest == baseline.digest, rendered.digest == record.visible.digest)
+        guard publish.ready else { throw ArchiveError.unsafe(location.url) }
+        if plan.check_original {
+            if plan.keep_original {
+                let stagedOriginal = try stage.folder.read(stage.source)
+                guard stagedOriginal.digest == baseline.digest else {
+                    throw ArchiveError.changed(record.url)
+                }
+                try stage.folder.publish(stage.source, in: originals, as: location.name)
             }
-            try stage.folder.publish(Stage.source, in: originals, as: location.name)
-        }
-        let archived = try originals.read(location.name)
-        guard archived.digest == baseline.digest,
-              record.original.map({ $0 == archived }) ?? true else {
-            throw ArchiveError.changed(originals.url.appendingPathComponent(location.name))
-        }
-        if rendered.digest == baseline.digest {
-            if record.visible.digest != baseline.digest {
-                try stage.replaceVisible(at: location, expected: record.visible, replacement: rendered)
+            let archived = try originals.read(location.name)
+            guard archived.digest == baseline.digest,
+                  record.original.map({ $0 == archived }) ?? true else {
+                throw ArchiveError.changed(originals.url.appendingPathComponent(location.name))
             }
-            return try inspect(location)
+            if !publish.store_recipe {
+                if publish.swap_visible {
+                    try stage.replaceVisible(at: location, expected: record.visible, replacement: rendered)
+                }
+                return try inspect(location)
+            }
         }
 
         let versions = try recipes.ensureDirectory(location.name)
@@ -160,7 +186,12 @@ enum Archive {
         }
 
         try versions.verifyPath()
-        if rendered.digest != record.visible.digest {
+        if plan.create_companion {
+            // Exclusive publication can never overwrite an unrelated sibling.
+            try verify(record, at: location)
+            guard try stage.folder.read(stage.output) == rendered else { throw ArchiveError.changed(record.outputURL) }
+            try stage.folder.publish(stage.output, in: location.shoot, as: location.outputName)
+        } else if publish.swap_visible {
             try stage.replaceVisible(at: location, expected: record.visible, replacement: rendered)
         }
         return try inspect(location)
@@ -177,7 +208,7 @@ enum Archive {
             throw ArchiveError.changed(location.url)
         }
 
-        let stage = try Stage(parent: recipes)
+        let stage = try Stage(parent: recipes, location: location)
         try publishReview(review, digest: record.visible.digest, in: versions, stage: stage, photo: location.url)
         return try verify(record, at: location)
     }
@@ -186,43 +217,80 @@ enum Archive {
         let location = try Location(record.url)
         try location.shoot.lock(LOCK_EX)
         try verify(record, at: location)
-        guard let expected = record.original, record.visible.digest != expected.digest else {
+        switch iris_archive_restore(location.format.isCompanion, record.original != nil, record.edit != nil,
+                                    record.original?.digest == record.visible.digest) {
+        case 1: return record
+        case 3:
+            guard let versions = try location.shoot.directory(".originals")?.directory(".iris")?.directory(location.name)
+            else { throw ArchiveError.changed(location.url) }
+            try retireCompanion(record, at: location, into: versions)
             return try inspect(location)
+        case 2: break
+        default: throw ArchiveError.unrecognized(location.url)
         }
-        guard let originals = try location.shoot.directory(".originals"),
+        guard let expected = record.original, let originals = try location.shoot.directory(".originals"),
               let recipes = try originals.directory(".iris") else {
             throw ArchiveError.changed(location.url)
         }
 
-        let stage = try Stage(parent: recipes)
-        try stage.copy(from: originals, name: location.name, expected: expected, to: Stage.output)
-        let restored = try stage.folder.read(Stage.output)
+        let stage = try Stage(parent: recipes, location: location)
+        try stage.copy(from: originals, name: location.name, expected: expected, to: stage.output)
+        let restored = try stage.folder.read(stage.output)
+        guard restored.digest == expected.digest else { throw ArchiveError.changed(record.source) }
         try verify(record, at: location)
         try stage.replaceVisible(at: location, expected: record.visible, replacement: restored)
         return try inspect(location)
     }
 
+    // Restore retires a verified companion into the archive. Keep the bytes
+    // even if another process intervenes between verification and the rename.
+    private static func retireCompanion(_ record: PhotoRecord, at location: Location, into versions: Directory) throws {
+        let retired = "restored-" + UUID().uuidString + ".tif"
+        let path = versions.url.appendingPathComponent(retired)
+        try location.shoot.verifyPath()
+        try versions.verifyPath()
+        try verify(record, at: location)
+        guard renameatx_np(location.shoot.fd, location.outputName, versions.fd, retired, UInt32(RENAME_EXCL)) == 0 else {
+            throw ArchiveError.system("Archive TIFF companion", record.outputURL, errno)
+        }
+        guard (try? versions.read(retired)) == record.visible,
+              (try? location.shoot.read(location.name)) == record.original else {
+            guard renameatx_np(versions.fd, retired, location.shoot.fd, location.outputName, UInt32(RENAME_EXCL)) == 0 else {
+                throw ArchiveError.recovery(path)
+            }
+            throw ArchiveError.changed(record.outputURL)
+        }
+        try versions.syncDirectory()
+        try location.shoot.syncDirectory()
+    }
+
     private static func inspect(_ location: Location, locked: Int32? = nil) throws -> PhotoRecord {
         if let locked { try location.shoot.lock(locked) }
-        let visible = try location.shoot.read(location.name)
+        let selected = try location.shoot.read(location.name)
         let originals = try location.shoot.directory(".originals")
         let versions = try originals?.directory(".iris")?.directory(location.name)
-        guard let originals, try originals.status(location.name) != nil else {
-            guard versions == nil else { throw ArchiveError.unrecognized(location.url) }
+        let companion = location.format.isCompanion
+        let parent = companion ? location.shoot : originals
+        let sibling = companion ? location.outputName : location.name
+        let paired = try parent?.status(sibling) == nil ? nil : parent?.read(sibling)
+        let visible = companion ? paired ?? selected : selected
+        let original = companion ? selected : paired
+        let source = companion ? location.url : originals?.url.appendingPathComponent(location.name)
+        switch iris_archive_open(companion, paired != nil, versions != nil, selected.digest == paired?.digest) {
+        case 1:
             return PhotoRecord(url: location.url, source: location.url, edit: nil, review: nil, lossless: true,
-                               visible: visible, original: nil)
-        }
-
-        let original = try originals.read(location.name)
-        let source = originals.url.appendingPathComponent(location.name)
-        if visible.digest == original.digest {
+                               visible: selected, original: nil)
+        case 2:
+            guard let source else { throw ArchiveError.unrecognized(location.url) }
             return PhotoRecord(url: location.url, source: source, edit: nil, review: nil, lossless: true,
                                visible: visible, original: original)
+        case 3: break
+        default: throw ArchiveError.unrecognized(location.outputURL)
         }
-
+        guard let source, let original else { throw ArchiveError.unrecognized(location.url) }
         let recipeName = visible.digest + ".json"
         guard let versions, try versions.status(recipeName) != nil else {
-            throw ArchiveError.unrecognized(location.url)
+            throw ArchiveError.unrecognized(location.outputURL)
         }
         let recipe = try readMetadata(Recipe.self, named: recipeName, in: versions)
         guard recipe.original == original.digest else {
@@ -253,9 +321,9 @@ enum Archive {
             return
         }
 
-        guard review.reason.utf8.count <= metadataLimit else { throw ArchiveError.reviewTooLarge(photo) }
+        guard iris_archive_metadata(0, UInt64(review.reason.utf8.count)) else { throw ArchiveError.reviewTooLarge(photo) }
         let data = try JSONEncoder().encode(review)
-        guard data.count <= metadataLimit else { throw ArchiveError.reviewTooLarge(photo) }
+        guard iris_archive_metadata(0, UInt64(data.count)) else { throw ArchiveError.reviewTooLarge(photo) }
         try stage.folder.write(Stage.review, data: data, mode: 0o600)
         try stage.folder.publish(Stage.review, in: versions, as: name)
     }
@@ -267,7 +335,7 @@ enum Archive {
     ) throws -> Value {
         var data = Data()
         _ = try directory.read(name) { chunk in
-            guard data.count + chunk.count <= metadataLimit else {
+            guard iris_archive_metadata(UInt64(data.count), UInt64(chunk.count)) else {
                 throw ArchiveError.collision(directory.url.appendingPathComponent(name))
             }
             data.append(chunk)
@@ -325,14 +393,18 @@ private struct Location {
     let url: URL
     let shoot: Directory
     let name: String
+    let format: PhotoFormat
+    var outputURL: URL { format.isCompanion ? url.companionURL : url }
+    var outputName: String { outputURL.lastPathComponent }
 
     init(_ url: URL) throws {
         guard url.isFileURL, url.path.hasPrefix("/"),
-              ["jpeg", "jpg"].contains(url.pathExtension.lowercased()),
+              let format = PhotoFormat.forURL(url),
               !url.pathComponents.contains(where: { [".originals", "..", "."].contains($0.lowercased()) }),
               !url.path.contains("\0") else {
             throw ArchiveError.unsafe(url)
         }
+        self.format = format
         shoot = try Directory(url.deletingLastPathComponent())
         name = url.lastPathComponent
         self.url = url
@@ -456,12 +528,15 @@ private final class Directory {
         try verifyPath()
         try target.verifyPath()
         let path = target.url.appendingPathComponent(targetName)
-        guard linkat(fd, name, target.fd, targetName, 0) == 0 else {
+        // Keep one name per inode so F_GETPATH always resolves to the
+        // published name when a subsequent read checks the exact spelling.
+        guard renameatx_np(fd, name, target.fd, targetName, UInt32(RENAME_EXCL)) == 0 else {
             let code = errno
             if code == EEXIST { throw ArchiveError.collision(path) }
             throw ArchiveError.system("Publish file", path, code)
         }
         try target.syncDirectory()
+        try syncDirectory()
     }
 
     func syncDirectory() throws {
@@ -470,8 +545,8 @@ private final class Directory {
 }
 
 private final class Stage {
-    static let source = "._source.jpg"
-    static let output = "._output.jpg"
+    let source: String
+    let output: String
     static let recipe = "._recipe.json"
     static let review = "._review.json"
 
@@ -480,7 +555,9 @@ private final class Stage {
     let name: String
     private var preserve = false
 
-    init(parent: Directory) throws {
+    init(parent: Directory, location: Location) throws {
+        source = "._source." + location.url.pathExtension
+        output = "._output." + location.outputURL.pathExtension
         let name = ".stage-" + UUID().uuidString
         guard mkdirat(parent.fd, name, 0o700) == 0 else {
             throw ArchiveError.system("Create staging directory", parent.url.appendingPathComponent(name), errno)
@@ -495,7 +572,7 @@ private final class Stage {
 
     deinit {
         if !preserve {
-            for entry in [Self.source, Self.output, Self.recipe, Self.review] {
+            for entry in [source, output, Self.recipe, Self.review] {
                 _ = unlinkat(folder.fd, entry, 0)
             }
             _ = unlinkat(parent.fd, name, AT_REMOVEDIR)
@@ -503,32 +580,46 @@ private final class Stage {
     }
 
     func copy(from parent: Directory, name: String, expected: Fingerprint, to target: String) throws {
-        let writer = try folder.file(target, flags: O_WRONLY | O_CREAT | O_EXCL, mode: 0o600)
-        let actual = try parent.read(name) { try writer.write(contentsOf: $0) }
-        guard actual == expected else {
-            throw ArchiveError.changed(parent.url.appendingPathComponent(name))
+        // On APFS, a copy-on-write snapshot avoids writing the entire RAW or
+        // TIFF to scratch. All originals are hashed again before publication.
+        let source = try parent.file(name, flags: O_RDONLY)
+        let sourceURL = parent.url.appendingPathComponent(name)
+        let before = try descriptorStatus(source.fileDescriptor, url: sourceURL)
+        guard FileIdentity(before) == expected.identity else { throw ArchiveError.changed(sourceURL) }
+        let writer: FileHandle
+        if fclonefileat(source.fileDescriptor, folder.fd, target, UInt32(CLONE_NOOWNERCOPY)) == 0 {
+            writer = try folder.file(target, flags: O_RDONLY)
+            guard let after = try parent.status(name),
+                  FileIdentity(after) == expected.identity,
+                  before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec,
+                  before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec else {
+                throw ArchiveError.changed(sourceURL)
+            }
+        } else {
+            writer = try folder.file(target, flags: O_WRONLY | O_CREAT | O_EXCL, mode: 0o600)
+            let actual = try parent.read(name) { try writer.write(contentsOf: $0) }
+            guard actual == expected else { throw ArchiveError.changed(sourceURL) }
         }
         try setMode(expected.mode, for: writer, url: folder.url.appendingPathComponent(target))
         try writer.synchronize()
     }
 
-    func validateRender(for visible: URL, mode: mode_t) throws -> Fingerprint {
-        let path = folder.url.appendingPathComponent(Self.output)
-        let output = try folder.file(Self.output, flags: O_RDONLY)
-        let status = try descriptorStatus(output.fileDescriptor, url: path)
+    func validateRender(for location: Location, mode: mode_t) throws -> Fingerprint {
+        let path = folder.url.appendingPathComponent(output)
+        let writer = try folder.file(output, flags: O_RDONLY)
+        let status = try descriptorStatus(writer.fileDescriptor, url: path)
         guard status.st_nlink == 1 else { throw ArchiveError.unsafe(path) }
-        let data = try output.readToEnd() ?? Data()
+        let data = try writer.readToEnd() ?? Data()
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source),
-              type as String == UTType.jpeg.identifier,
-              CGImageSourceGetCount(source) == 1,
-              CGImageSourceGetStatus(source) == .statusComplete,
-              CGImageSourceCopyPropertiesAtIndex(source, 0, nil) != nil else {
-            throw ArchiveError.invalidJPEG(visible)
+              iris_archive_render(type as String == location.format.outputUTI, Int64(CGImageSourceGetCount(source)),
+                                  CGImageSourceGetStatus(source) == .statusComplete,
+                                  CGImageSourceCopyPropertiesAtIndex(source, 0, nil) != nil) else {
+            throw ArchiveError.invalidRender(location.outputURL)
         }
-        try setMode(mode, for: output, url: path)
-        try output.synchronize()
-        let rendered = try folder.read(Self.output)
+        try setMode(mode, for: writer, url: path)
+        try writer.synchronize()
+        let rendered = try folder.read(output)
         guard rendered.digest == SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() else {
             throw ArchiveError.changed(path)
         }
@@ -540,21 +631,21 @@ private final class Stage {
         try folder.verifyPath()
         try folder.syncDirectory()
         try parent.syncDirectory()
-        guard try location.shoot.read(location.name) == expected else {
-            throw ArchiveError.changed(location.url)
+        guard try location.shoot.read(location.outputName) == expected else {
+            throw ArchiveError.changed(location.outputURL)
         }
-        guard try folder.read(Self.output) == replacement else {
-            throw ArchiveError.changed(folder.url.appendingPathComponent(Self.output))
+        guard try folder.read(output) == replacement else {
+            throw ArchiveError.changed(folder.url.appendingPathComponent(output))
         }
         try swap(with: location)
 
         // A cooperating editor holds the shoot lock. The swap also keeps an old
         // inode available if a different process races between the check and swap.
-        let displacedPath = folder.url.appendingPathComponent(Self.output)
+        let displacedPath = folder.url.appendingPathComponent(output)
         preserve = true
         do {
-            let displaced = try? folder.read(Self.output)
-            guard try location.shoot.read(location.name) == replacement else {
+            let displaced = try? folder.read(output)
+            guard try location.shoot.read(location.outputName) == replacement else {
                 throw ArchiveError.recovery(displacedPath)
             }
             if displaced != expected {
@@ -562,13 +653,13 @@ private final class Stage {
                 try location.shoot.syncDirectory()
                 try folder.syncDirectory()
                 preserve = false
-                throw ArchiveError.changed(location.url)
+                throw ArchiveError.changed(location.outputURL)
             }
             try location.shoot.syncDirectory()
             try folder.syncDirectory()
             preserve = false
         } catch ArchiveError.changed {
-            if !preserve { throw ArchiveError.changed(location.url) }
+            if !preserve { throw ArchiveError.changed(location.outputURL) }
             throw ArchiveError.recovery(displacedPath)
         } catch {
             throw ArchiveError.recovery(displacedPath)
@@ -576,8 +667,8 @@ private final class Stage {
     }
 
     private func swap(with location: Location) throws {
-        guard renameatx_np(folder.fd, Self.output, location.shoot.fd, location.name, UInt32(RENAME_SWAP)) == 0 else {
-            throw ArchiveError.system("Replace JPEG atomically", location.url, errno)
+        guard renameatx_np(folder.fd, output, location.shoot.fd, location.outputName, UInt32(RENAME_SWAP)) == 0 else {
+            throw ArchiveError.system("Replace photo atomically", location.outputURL, errno)
         }
     }
 }

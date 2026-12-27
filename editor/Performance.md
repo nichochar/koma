@@ -1,8 +1,21 @@
 # Editor performance
 
-In a development comparison between Iris 1.1 and Koma 1.2 on an M4 Pro, redrawing the editor while dragging a crop
-fell from 23.63 to 7.42 ms. The largest gains came from reusing work
-when revisiting photos and requesting the same contact sheet again.
+## Koma 1.3 to 1.4
+
+The 40 MP benchmark uses the same 12 generated JPEGs and fixture digest in both versions. These are medians in milliseconds from one run per version on an M4 Pro with macOS 26.3 and Blood 0.0.24. The second build includes Inter, the new components and the expanded format support. This measures the local editor, including the app side of agent requests. It excludes MCP transport, model time and the display compositor.
+
+| Task | Samples per build | 1.3 (ms) | 1.4 (ms) |
+| --- | ---: | ---: | ---: |
+| Crop drag with full 2× redraw | 30 | 6.37 | 4.91 |
+| Toolbar redraw at 2× | 40 | 0.26 | 0.23 |
+| Next frame with 2× redraw | 11 | 17.20 | 14.05 |
+| Agent crop proposal | 12 | 8.23 | 7.07 |
+| First 12-photo contact sheet | 4 | 352.68 | 354.53 |
+| Open the folder | 7 | 118.51 | 118.76 |
+| Save a square crop | 4 | 471.11 | 452.30 |
+| Save rotation and exposure | 4 | 238.30 | 241.81 |
+
+The largest visible changes in this run are interactive redraws. Decode, first sheet and save times were close. Small samples and system load limit comparisons. See the full raw timings for [1.3](../docs/benchmarks/v1.3.json) and [1.4](../docs/benchmarks/v1.4.json), including control measurements. Earlier development results are below.
 
 ## Run the benchmark
 

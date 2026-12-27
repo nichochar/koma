@@ -1,0 +1,219 @@
+namespace koma
+
+priv struct Server {
+    socket: str,
+    app: str,
+    instructions: str,
+    tools: std.json.Value,
+}
+
+priv fn load() -> Server needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad, NotFound } {
+    let macos = std.path.parent(std.sys.Process.self_path()?)?
+    let contents = std.path.parent(macos)?
+    let config = std.json.Value.parse(std.sys.Fs.read_text("$contents/Resources/tools.json")?)?
+    let uid = std.os.current_euid().get()?
+    let override = std.os.env("KOMA_TEST_SOCKET") ?? ""
+    Server {
+        socket: if override.is_empty() { "/private/tmp/koma-$uid/editor.sock" } else { override.clone() },
+        app: if override.is_empty() { std.path.parent(contents)? } else { "" },
+        instructions: key(config, "instructions"),
+        tools: config.get("tools")?,
+    }
+}
+
+priv fn supports(server: Server, tool: str) -> bool {
+    if server.tools is .List { items } {
+        for i in 0..items.len() {
+            if key(items[i], "name") == tool { return true }
+        }
+    }
+    false
+}
+
+priv fn version(v: str) -> str {
+    match v {
+        "2025-06-18" => "2025-06-18",
+        "2025-03-26" => "2025-03-26",
+        "2024-11-05" => "2024-11-05",
+        _ => "2025-11-25",
+    }
+}
+
+priv fn fault(id: str, code: i32, msg: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${quoted(msg)}}}"
+}
+
+priv fn success(id: str, value: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$value}"
+}
+
+priv fn without_image(v: std.json.Value) -> str {
+    let obj = std.json.object()
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != "image" { obj.push(keys[i], values[i]) }
+        }
+    }
+    obj.finish().encode()
+}
+
+priv fn checked(raw: str) -> std.json.Value {
+    if (try std.json.Value.parse(raw)) is .Ok(v) {
+        if v.is_object() { return v }
+    }
+    let obj = std.json.object()
+    obj.push("error", .Str { value: "Incomplete Koma reply. Inspect the current state before retrying." })
+    obj.finish()
+}
+
+// Cursor validates the complete object and every escape. The potentially
+// multi-megabyte JPEG string stays a borrowed JSON token until the final
+// write, including any escaped slashes produced by JSONSerialization.
+priv fn image_reply(id: str, raw: str) -> str fails { std.json.Bad } {
+    let cursor = std.json.Cursor.new(raw)
+    let obj = std.json.object()
+    let image: [u8] = b""
+    let error = false
+    loop {
+        let .Some(field) = cursor.next_field()? else { break }
+        if field.key_eq("image") {
+            image = field.value.as_str_raw() ?? b""
+        } else {
+            if field.key_eq("error") { error = true }
+            obj.push(field.key_str()?, field.value.decode<std.json.Value>()?)
+        }
+    }
+    if !cursor.at_end() { return "" }
+    let text = obj.finish().encode()
+    let out = std.bytes.Bytes.with_capacity(image.len() + text.len() + id.len() + 256)
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"content\":[{\"type\":\"text\",\"text\":")
+    std.json.push_str(mut out, text)
+    out.push_byte('}')
+    if image.len() != 0 {
+        out.push_str(",{\"type\":\"image\",\"mimeType\":\"image/jpeg\",\"data\":\"")
+        out.push_bytes(image)
+        out.push_str("\"}")
+    }
+    out.push_str("],\"isError\":$error}}")
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+priv fn tool_reply(id: str, raw: str) -> str {
+    let output = image_reply(id, raw) ?? ""
+    if !output.is_empty() { return output }
+    let text = quoted(checked("").encode())
+    success(id, "{\"content\":[{\"type\":\"text\",\"text\":$text}],\"isError\":true}")
+}
+
+priv fn reply(server: Server, raw: str) -> str
+    needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Poll } {
+    let .Ok(req) = try std.json.Value.parse(raw) else { return fault("null", -32700, "Parse error") }
+    let method = key(req, "method")
+    if key(req, "jsonrpc") != "2.0" || method.is_empty() { return fault("null", -32600, "Invalid Request") }
+    let .Some(token) = req.get_view("id") else { return "" }
+    let id = token.encode()
+    let params = req.get("params") ?? std.json.object().finish()
+    if !params.is_object() { return fault(id, -32602, "Expected object params") }
+    match method {
+        "ping" => success(id, "{}"),
+        "initialize" => {
+            let protocol = version(key(params, "protocolVersion"))
+            success(id, "{\"protocolVersion\":\"$protocol\",\"serverInfo\":{\"name\":\"iris\",\"title\":\"Koma\",\"version\":\"1.4.0\"},\"capabilities\":{\"tools\":{\"listChanged\":false}},\"instructions\":${quoted(server.instructions)}}")
+        },
+        "tools/list" => success(id, "{\"tools\":${server.tools.encode()}}"),
+        "tools/call" => {
+            let tool = key(params, "name")
+            let args = params.get("arguments") ?? std.json.object().finish()
+            if !supports(server, tool) || !args.is_object() {
+                return fault(id, -32602, "Unknown tool or invalid arguments")
+            }
+            tool_reply(id, exchange(server.socket, server.app, tool, args))
+        },
+        _ => fault(id, -32601, "Method not found"),
+    }
+}
+
+priv fn serve(server: Server)
+    needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Poll }
+    fails { std.sys.IoError } {
+    let line = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.new()
+    let overflow = false
+    loop {
+        chunk.clear()
+        if std.sys.Stdio.read_in(mut chunk)? == 0 { break }
+        for ch in chunk.view_of() {
+            if ch == '\n' {
+                let out = if overflow { fault("null", -32600, "Request too large") }
+                    else { reply(server, line.to_str() ?? "") }
+                if !out.is_empty() { emit(out)? }
+                line.clear()
+                overflow = false
+            } else if line.len() >= 1048576 {
+                overflow = true
+            } else { line.push_byte(ch) }
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    provide { std.sys.Poll.Live } { run() }
+}
+
+priv fn run() -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.Fs } {
+    let loaded: Option<Server> = try load()
+    let .Some(server) = loaded else { return 2 }
+    let args = std.os.args()
+    if args.len() == 0 || args[0] == "mcp" {
+        if (try serve(server)) is .Ok(_) { return 0 }
+        return 1
+    }
+    if args[0] == "tools" {
+        if (try emit(server.tools.encode())) is .Err(_) { return 1 }
+        return 0
+    }
+    let tool = "iris_${args[0]}"
+    if !supports(server, tool) { return 2 }
+    let fields = if args.len() >= 2 { args[1].clone() } else { "{}" }
+    let .Ok(v) = try std.json.Value.parse(fields) else { return 2 }
+    if !v.is_object() { return 2 }
+    let path = if args.len() == 4 && args[2] == "--image" { args[3].clone() } else { "" }
+    if args.len() > 2 && path.is_empty() { return 2 }
+    if !path.is_empty() && (try std.sys.Fs.lstat(path)) is .Ok(_) { return 2 }
+    let body = checked(exchange(server.socket, server.app, tool, v))
+    if !path.is_empty() && body.get_view("image") is .Some(_) {
+        let .Ok(bytes) = try std.enc.base64_decode_vec(key(body, "image"), .Standard) else { return 1 }
+        let .Ok(fd) = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600) else { return 1 }
+        defer std.sys.Fs.close_quiet(move fd)
+        if (try std.sys.Fs.write_all(fd, bytes)) is .Err(_) { return 1 }
+    }
+    if (try emit(without_image(body))) is .Err(_) { return 1 }
+    if body.get_view("error") is .Some(_) { 1 } else { 0 }
+}
+
+test "image block is separate from text" {
+    let data = checked("{\"filename\":\"plage.jpg\",\"image\":\"AAAA\"}")
+    assert without_image(data) == "{\"filename\":\"plage.jpg\"}"
+    assert std.json.Value.parse(tool_reply("1", data.encode()))?.get("result")?.get("content")?.len() == 2
+}
+
+test "image token preserves escaped slashes and stays out of nested notes" {
+    let packet = "{\"image\":\"AB\\/CD=\",\"meta\":{\"image\":\"note\"},\"name\":\"night\"}"
+    let result = std.json.Value.parse(tool_reply("42", packet))?.get("result")?
+    let content = result.get("content")?
+    assert content.len() == 2
+    let .List { items } = content else { assert false; return }
+    assert key(items[1], "data") == "AB/CD="
+    let metadata = std.json.Value.parse(key(items[0], "text"))?
+    assert metadata.get_view("image") is .None
+    assert key(metadata.get("meta")?, "image") == "note"
+}
+
+test "a truncated or concatenated socket reply emits only one error" {
+    for raw in ["{\"image\":\"AAAA", "{\"image\":\"AAAA\"}{}", "[]"] {
+        let packet = std.json.Value.parse(tool_reply("1", raw))?
+        let result = packet.get("result")?
+        assert result.get("content")?.len() == 1
+        assert result.get("isError")?.encode() == "true"
+    }
+}

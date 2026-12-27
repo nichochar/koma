@@ -106,7 +106,129 @@ struct ImagingTests {
         try verifyOutput(toned, width: 90, height: 60)
         let sourceAfterExport = try Data(contentsOf: source)
         try check(unedited == sourceAfterExport, "render leaves the source intact")
+        try otherFormats(directory, jpeg: source)
+        try rawCompanion(directory)
         print("Imaging tests passed")
+    }
+
+    private static func otherFormats(_ directory: URL, jpeg: URL) throws {
+        let crop = CGRect(x: 16, y: 10, width: 138, height: 90)
+        let edit = Edit(crop: crop, tone: Tone(exposure: 0.15))
+        for ext in ["png", "tif", "tiff", "heic", "heif", "avif", "bmp", "jp2"] {
+            let input = directory.appendingPathComponent("test." + ext)
+            guard let format = PhotoFormat.forURL(input) else {
+                print("No system codec for \(ext), skipped")
+                continue
+            }
+            let deep = format == .png || format == .tiff
+            let alpha = deep ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast
+            let flags = alpha.rawValue | (deep ? CGBitmapInfo.byteOrder16Little.rawValue : 0)
+            let space = [.bmp, .jp2].contains(format) ? CGColorSpace(name: CGColorSpace.sRGB)! : p3
+            guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: deep ? 16 : 8,
+                                          bytesPerRow: 0, space: space, bitmapInfo: flags) else {
+                throw Failure("creating a \(ext) context")
+            }
+            context.setFillColor(red: 0.3, green: 0.7, blue: 0.5, alpha: deep ? 0.44 : 1)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            let image = context.makeImage()!
+            guard let writer = CGImageDestinationCreateWithURL(input as CFURL, format.outputUTI as CFString, 1, nil)
+            else { throw Failure("creating \(ext) fixture") }
+            let oriented = ext == "tiff"
+            CGImageDestinationAddImage(writer, image, [kCGImagePropertyOrientation: oriented ? 6 : 1] as CFDictionary)
+            try check(CGImageDestinationFinalize(writer), "encoding \(ext)")
+            let originalBytes = try Data(contentsOf: input)
+            let preview = try Imaging.load(input, maxPixel: 96)
+            try check(preview.width == (oriented ? 64 : 96), "upright \(ext) thumbnail")
+            try check(Imaging.losslessCropGrid(input) == nil, "no JPEG block snapping for \(ext)")
+            let output = directory.appendingPathComponent("saved." + ext)
+            let change = oriented ? Edit(crop: CGRect(x: 8, y: 8, width: 90, height: 138)) : edit
+            let lossless = try Imaging.render(source: input, destination: output, edit: change)
+            let result = try original(output)
+            let reopened = try Imaging.info(output)
+            try check(!lossless && reopened.width == Int(change.crop.width) && reopened.height == Int(change.crop.height),
+                      "round trip for \(ext)")
+            if deep {
+                try check(result.bitsPerComponent == 16, "preserve 16-bit \(ext)")
+                try check(result.colorSpace?.name == p3.name, "preserve Display P3 \(ext)")
+                try check(result.alphaInfo != .none, "preserve alpha \(ext)")
+                var rgba = [UInt8](repeating: 0, count: 4)
+                let sampled = rgba.withUnsafeMutableBytes { raw in
+                    guard let context = CGContext(data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                                  bytesPerRow: 4, space: p3,
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                    context.draw(result, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                    return true
+                }
+                try check(sampled && (110...115).contains(rgba[3]), "translucent pixels survived \(ext)")
+            }
+            let untouched = try Data(contentsOf: input)
+            try check(untouched == originalBytes, "source unchanged for \(ext)")
+            print("Verified \(ext) preview, crop and render")
+        }
+
+        // Synthetic red and green rectangles, encoded once so tests need no external tools.
+        for (ext, base64) in [
+            ("webp", "UklGRioAAABXRUJQVlA4TB0AAAAvf8AXAA9QwPmP+Q8DmbRNpc95TOyI6H9UVQP4ewA="),
+            ("jxl", "/wrXwEoIEBAAsABLKDQmvkZBQQDUvxtjjHH/AiIABBJ4AACS+AcS9PcfqgIA0v39KcPxarw1Ag==")
+        ] {
+            let input = directory.appendingPathComponent("companion." + ext)
+            guard let format = PhotoFormat.forURL(input) else { continue }
+            let bytes = Data(base64Encoded: base64)!
+            try bytes.write(to: input)
+            let output = input.appendingPathExtension("tif")
+            _ = try Imaging.render(source: input, destination: output,
+                                   edit: Edit(crop: CGRect(x: 80, y: 10, width: 38, height: 72)))
+            let rendered = try original(output)
+            let color = try pixel(rendered, x: 8, y: 8)
+            let after = try Data(contentsOf: input)
+            try check(format.isCompanion && format.outputUTI == UTType.tiff.identifier && bytes == after,
+                      "never alter the \(ext) source")
+            try check(rendered.width == 38 && color[0] > 200 && color[1] < 100, "render \(ext) to TIFF")
+            print("Verified \(ext) to TIFF")
+        }
+
+        let multiple = directory.appendingPathComponent("stack.tif")
+        let page = try original(jpeg)
+        let writer = CGImageDestinationCreateWithURL(multiple as CFURL, UTType.tiff.identifier as CFString, 2, nil)!
+        for _ in 0..<2 { CGImageDestinationAddImage(writer, page, nil) }
+        try check(CGImageDestinationFinalize(writer), "multipage fixture")
+        let mismatch = directory.appendingPathComponent("wrong.png")
+        try FileManager.default.copyItem(at: jpeg, to: mismatch)
+        for invalid in [multiple, mismatch] {
+            let info = try? Imaging.info(invalid)
+            try check(info == nil, "reject \(invalid.lastPathComponent)")
+        }
+    }
+
+    private static func rawCompanion(_ directory: URL) throws {
+        // Minimal little-endian DNG 1.4 header for a synthetic Bayer array. The
+        // active area omits a 10-pixel border, with no embedded JPEG preview.
+        let header = """
+        SUkqAAgAAAAcAP4ABAABAAAAAAAAAAABBAABAAAAAAQAAAEBBAABAAAAwAMAAAIBAwABAAAAEAAAAAMB
+        AwABAAAAAQAAAAYBAwABAAAAI4AAAA8BAgAFAAAAXgEAABABAgAFAAAAZAEAABEBBAABAAAA1AEAABIB
+        AwABAAAAAQAAABUBAwABAAAAAQAAABYBBAABAAAAwAMAABcBBAABAAAAAAAeABwBAwABAAAAAQAAAI2C
+        AwACAAAAAgACAI6CAQAEAAAAAAEBAhLGAQAEAAAAAQQAABPGAQAEAAAAAQEAABTGAgAKAAAAagEAABbG
+        AQADAAAAAAECABfGAwABAAAAAQAAABrGAwABAAAAAAAAAB3GBAABAAAA//8AAB/GAwACAAAACgAKACDG
+        AwACAAAA7AOsAyHGCgAJAAAAdAEAACjGBQADAAAAvAEAAFrGAwABAAAAFQAAAAAAAABLT01BAABURVNU
+        AABLT01BIFRFU1QAAQAAAAEAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAEAAAABAAAAAQAAAAAAAAABAAAA
+        AAAAAAEAAAAAAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAA
+        """
+        var bytes = Data(base64Encoded: header, options: .ignoreUnknownCharacters)!
+        bytes.append(Data(repeating: 192, count: 1024 * 250 * 2))
+        bytes.append(Data(repeating: 40, count: 1024 * 710 * 2))
+        let input = directory.appendingPathComponent("sensor.DNG")
+        let output = input.appendingPathExtension("tif")
+        try bytes.write(to: input)
+        let info = try Imaging.info(input)
+        let preview = try Imaging.load(input, maxPixel: 480)
+        try check(info.width == 1004 && info.height == 940 && preview.width == 480, "DNG active area")
+        let change = Edit(crop: CGRect(x: 50, y: 50, width: 800, height: 700), tone: Tone(exposure: 0.1))
+        _ = try Imaging.render(source: input, destination: output, edit: change)
+        let result = try original(output)
+        let untouched = try Data(contentsOf: input)
+        try check(untouched == bytes && result.bitsPerComponent == 16 && result.width == 800 && result.height == 700,
+                  "decoded DNG becomes a 16-bit TIFF companion")
+        print("Verified DNG to TIFF")
     }
 
     private static func fixture(_ url: URL, orientation: Int) throws {

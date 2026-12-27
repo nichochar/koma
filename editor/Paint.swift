@@ -6,13 +6,13 @@ func color(_ rgb: Int, _ alpha: Double = 1) -> NSColor {
         blue: Double(rgb & 255) / 255, alpha: alpha)
 }
 private var accent: NSColor { Palette.current.accent }
-let ink = color(0xf3f2ed)
-let muted = color(0xaaa9ad)
-let canvas = color(0x111214)
-let body = color(0x1d1e21)
-let raised = color(0x292b2e)
-let rule = color(0x35363a)
-let dim = color(0x81838a)
+let ink = color(0xf5f5f6)
+let muted = color(0xb3b4b8)
+let canvas = color(0x101113)
+let body = color(0x202124)
+let raised = color(0x2d2e31)
+let rule = color(0x37383b)
+let dim = color(0x96979b)
 private var active: NSColor { Palette.current.active }
 
 func box(_ rect: CGRect, _ fill: NSColor, _ radius: Double = 0, edge: NSColor? = nil, width: Double = 1) {
@@ -35,41 +35,115 @@ private func line(_ a: CGPoint, _ b: CGPoint, _ tint: NSColor, _ width: Double =
     path.stroke()
 }
 
+// Blood defines the visual vocabulary. AppKit resolves those roles into the
+// active palette and rasterizes Inter at the window's actual backing scale.
+enum TypeRole: Int32 { case caption, label, control, heading, review, brand, title }
+enum Component: Int32 { case quiet, button, primary, segment, track, field, thumbnail }
+
 private struct LabelStyle: Hashable {
-    let size: Double
-    let weight: Double
+    let role: TypeRole
     let alignment: NSTextAlignment
     let mono: Bool
 }
 
-private var labelStyles: [LabelStyle: (NSFont, NSParagraphStyle)] = [:]
+private struct Typeset {
+    let attributes: [NSAttributedString.Key: Any]
+    let height: CGFloat
+}
 
-func label(
-    _ text: String, _ rect: CGRect, _ size: Double = 13, _ tint: NSColor = ink,
-    _ weight: NSFont.Weight = .regular, _ alignment: NSTextAlignment = .left, mono: Bool = false
-) {
-    let key = LabelStyle(size: size, weight: weight.rawValue, alignment: alignment, mono: mono)
-    let font: NSFont
-    let style: NSParagraphStyle
-    if let cached = labelStyles[key] {
-        (font, style) = cached
+private var typeset: [LabelStyle: Typeset] = [:]
+
+private let inter: CGFont? = {
+    guard let url = Bundle.main.url(forResource: "InterVariable", withExtension: "ttf"),
+          let file = CGDataProvider(url: url as CFURL) else { return nil }
+    return CGFont(file)
+}()
+
+func uiFont(_ role: TypeRole, digits: Bool = false) -> NSFont {
+    let face = iris_face(role.rawValue)
+    let weight: NSFont.Weight = face.weight >= 580 ? .semibold : face.weight >= 470 ? .medium : .regular
+    guard let inter else {
+        return digits ? .monospacedDigitSystemFont(ofSize: face.size, weight: weight)
+                      : .systemFont(ofSize: face.size, weight: weight)
+    }
+    let variation: [NSNumber: NSNumber] = [0x77676874: NSNumber(value: face.weight), 0x6f70737a: 14]
+    var attributes: [CFString: Any] = [kCTFontVariationAttribute: variation]
+    if digits {
+        attributes[kCTFontFeatureSettingsAttribute] = [[
+            kCTFontFeatureTypeIdentifierKey: kNumberSpacingType,
+            kCTFontFeatureSelectorIdentifierKey: kMonospacedNumbersSelector,
+        ]]
+    }
+    let descriptor = CTFontDescriptorCreateWithAttributes(attributes as CFDictionary)
+    return CTFontCreateWithGraphicsFont(inter, face.size, nil, descriptor) as NSFont
+}
+
+func textLabel(_ text: String, _ rect: CGRect, _ role: TypeRole = .control,
+               _ tint: NSColor = ink, _ alignment: NSTextAlignment = .left, mono: Bool = false) {
+    guard !text.isEmpty, rect.width > 0 else { return }
+    let key = LabelStyle(role: role, alignment: alignment, mono: mono)
+    let metrics: Typeset
+    if let cached = typeset[key] {
+        metrics = cached
     } else {
-        font =
-            mono
-            ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
-            : NSFont.systemFont(ofSize: size, weight: weight)
+        let font = uiFont(role, digits: mono)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = alignment
         paragraph.lineBreakMode = .byTruncatingTail
-        style = paragraph
-        labelStyles[key] = (font, style)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font, .paragraphStyle: paragraph, .kern: iris_face(role.rawValue).tracking
+        ]
+        metrics = Typeset(attributes: attrs, height: ceil(("Hg" as NSString).size(withAttributes: attrs).height))
+        typeset[key] = metrics
     }
-    let attr: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: tint, .paragraphStyle: style]
-    let height = ceil((text as NSString).size(withAttributes: attr).height)
-    (text as NSString).draw(
-        in: CGRect(x: rect.minX, y: floor(rect.midY - height / 2), width: max(0, rect.width), height: height + 2),
-        withAttributes: attr)
+    var attrs = metrics.attributes
+    attrs[.foregroundColor] = tint
+    let y = (rect.midY - metrics.height * 0.5).rounded(.down)
+    (text as NSString).draw(in: CGRect(x: rect.minX, y: y, width: rect.width, height: metrics.height + 2),
+                            withAttributes: attrs)
 }
+
+private let neutral: [NSColor] = [
+    .clear, ink, muted, color(0x858589), raised, color(0x45464a), color(0x38393d), color(0x46474b),
+    color(0x38393d), color(0x525358),
+]
+
+private func tint(_ id: Int32) -> NSColor {
+    switch id {
+    case 10: return Palette.current.accent
+    case 11: return Palette.current.onAccent
+    case 12: return Palette.current.hover
+    case 13: return color(0x161719)
+    case 14: return Palette.current.secondary
+    case 15: return Palette.current.active
+    default: return neutral[Int(id)]
+    }
+}
+
+@discardableResult
+func surface(_ rect: CGRect, _ kind: Component, enabled: Bool = true, selected: Bool = false,
+             hot: Bool = false, down: Bool = false) -> NSColor {
+    let style = iris_surface(kind.rawValue, enabled, selected, hot, down)
+    if style.fill != 0 || style.border != 0 {
+        let offset = style.border == 0 ? 0 : style.stroke / 2
+        box(rect.insetBy(dx: offset, dy: offset), tint(style.fill), style.radius,
+            edge: style.border == 0 ? nil : tint(style.border), width: style.stroke)
+    }
+    return tint(style.text)
+}
+
+func iconTitle(_ icon: String, _ title: String, _ rect: CGRect, _ shade: NSColor, compact: Bool = false) {
+    let role: TypeRole = compact ? .caption : .control
+    let gap: CGFloat = 6
+    let symbolWidth: CGFloat = compact ? 12 : 14
+    let width = ceil((title as NSString).size(withAttributes: [.font: chromeFonts[role]!]).width)
+    let x = (rect.midX - (width + gap + symbolWidth) / 2).rounded()
+    symbol(icon, CGPoint(x: x + symbolWidth / 2, y: rect.midY), symbolWidth - 1, shade)
+    textLabel(title, CGRect(x: x + symbolWidth + gap, y: rect.minY, width: width + 2, height: rect.height),
+              role, shade)
+}
+
+private let chromeFonts: [TypeRole: NSFont] = [.caption: uiFont(.caption), .control: uiFont(.control)]
 
 private struct SymbolStyle: Hashable {
     let name: String
@@ -90,7 +164,7 @@ func symbol(_ name: String, _ center: CGPoint, _ size: Double = 15, _ tint: NSCo
     if let cached = symbols[key] {
         image = cached
     } else {
-        let config = NSImage.SymbolConfiguration(pointSize: size, weight: .medium)
+        let config = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
             .applying(.init(paletteColors: [tint]))
         guard
             let configured = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -324,13 +398,15 @@ extension Editor: NSViewToolTipOwner {
         {
             return
         }
-        var buffer = [iris_Item](repeating: iris_Item(), count: 256)
+        // Reuse the display list across selection and window changes.
+        let capacity = 256
+        if items.count < capacity {
+            items.append(contentsOf: repeatElement(iris_Item(), count: capacity - items.count))
+        }
         var native = s
-        if comparing { native.focus = 0 }
-        let n = iris_layout(&native, &buffer, buffer.count)
-        let editorItems = Array(buffer.prefix(Int(n)))
-        items = comparing && !files.isEmpty
-            ? compareItems(s, filmstrip: editorItems.filter { $0.kind == 10 }) : editorItems
+        let count = comparing && !files.isEmpty
+            ? iris_review_layout(&native, &items, capacity) : iris_layout(&native, &items, capacity)
+        items.removeLast(capacity - Int(count))
         scene = s
         removeAllToolTips()
         toolTips.removeAll(keepingCapacity: true)
@@ -355,26 +431,21 @@ extension Editor: NSViewToolTipOwner {
             case 4: picture(t)
             case 5:
                 let on = t.id == 10 + mode
-                let shade = on || hot ? ink : muted
-                symbol(
-                    t.id == 10 ? "crop" : "slider.horizontal.3", CGPoint(x: r.midX - 28, y: r.midY), 14,
-                    on ? Palette.current.secondary : shade)
-                label(t.id == 10 ? "Crop" : "Adjust", r.left(21), 13.5, shade, .semibold, .center)
-                if on { box(CGRect(x: r.minX, y: r.maxY - 1, width: r.width, height: 2), accent) }
+                let shade = surface(r, .segment, selected: on, hot: hot, down: pressedControl == t.id)
+                iconTitle(t.id == 10 ? "crop" : "slider.horizontal.3", t.id == 10 ? "Crop" : "Adjust", r, shade)
             case 6, 8:
                 let ratio = t.kind == 6
                 let selected = Int32(t.value) == (ratio ? (draft?.revision.lock ?? 0) : grid)
-                box(r, selected ? active : hot ? rule : raised, 6, edge: selected ? accent : color(0x3c3e42))
+                let shade = surface(r, .button, selected: selected, hot: hot, down: pressedControl == t.id)
                 if ratio {
                     let names =
                         draft?.revision.flip == 1
                         ? ["Free", "Original", "1:1", "2:3", "5:4", "9:16"]
                         : ["Free", "Original", "1:1", "3:2", "4:5", "16:9"]
-                    label(names[Int(t.value)], r, 12.5, selected ? Palette.current.secondary : ink,
-                          .medium, .center, mono: true)
+                    textLabel(names[Int(t.value)], r, .control, shade, .center, mono: true)
                 } else {
                     guides(
-                        CGRect(x: r.midX - 11, y: r.midY - 8, width: 22, height: 16), Int32(t.value), small: true,
+                        CGRect(x: r.midX - 10, y: r.midY - 7, width: 20, height: 14), Int32(t.value), small: true,
                         selected: selected)
                 }
             case 7: dial(r, angle: draft?.revision.number(30) ?? 0)
@@ -390,7 +461,7 @@ extension Editor: NSViewToolTipOwner {
             let rect = CGRect(x: (bounds.width - w) / 2, y: 74, width: w, height: 36)
             guard dirty.intersects(rect.insetBy(dx: -1, dy: -1)) else { return }
             box(rect, color(0x18191b, 0.97), 18, edge: rule)
-            label(notice, rect, 13, ink, .medium, .center)
+            textLabel(notice, rect, .control, ink, .center)
         }
     }
 
@@ -403,7 +474,7 @@ extension Editor: NSViewToolTipOwner {
                 let h = Double(thumb.height) * ratio
                 drawImage(thumb, in: CGRect(x: a.midX - w / 2, y: a.midY - h / 2, width: w, height: h))
             } else {
-                label(problem ?? "Opening…", a.insetBy(dx: 20, dy: 0), 14, muted, .medium, .center)
+                textLabel(problem ?? "Opening…", a.insetBy(dx: 20, dy: 0), .control, muted, .center)
             }
             return
         }
@@ -451,7 +522,7 @@ extension Editor: NSViewToolTipOwner {
             let w = Double(text.count) * 7 + 34
             let badge = CGRect(x: a.midX - w / 2, y: a.minY + 9, width: w, height: 26)
             box(badge, color(0x0f1011, 0.92), 13, edge: rule)
-            label(text, badge, 12, ink, .medium, .center)
+            textLabel(text, badge, .caption, ink, .center)
         }
     }
 
@@ -459,28 +530,27 @@ extension Editor: NSViewToolTipOwner {
         let r = t.rect
         switch Int(t.value) {
         case 0:
-            drawKomaMark(in: CGRect(x: r.minX + 3, y: r.midY - 11, width: 22, height: 22), accent: accent)
-            label("Koma", r.left(33), 20, ink, .bold)
-        case 1: label("Aspect ratio", r, 14, ink, .semibold)
+            drawKomaMark(in: CGRect(x: r.minX + 3, y: r.midY - 10, width: 20, height: 20), accent: accent)
+            textLabel("Koma", r.left(28), .brand, ink)
+        case 1: textLabel("Aspect ratio", r, .heading, ink)
         case 2:
-            label("Straighten", r, 14, ink, .semibold)
+            textLabel("Straighten", r, .heading, ink)
             let angle = draft?.revision.number(30) ?? 0
-            label(
-                String(format: angle == 0 ? "%.1f°" : "%+.1f°", angle), r, 14, angle == 0 ? muted : accent,
-                .medium, .right, mono: true)
+            textLabel(
+                String(format: angle == 0 ? "%.1f°" : "%+.1f°", angle), r, .control, angle == 0 ? muted : accent, .right, mono: true)
         case 3:
-            label("Guides", r, 14, ink, .semibold)
-            label(["Thirds", "Golden ratio", "Fine grid", "Off"][Int(grid)], r, 12, muted, .regular, .right)
+            textLabel("Guides", r, .heading, ink)
+            textLabel(["Thirds", "Golden ratio", "Fine grid", "Off"][Int(grid)], r, .caption, muted, .right)
         case 4:
-            label(current?.lastPathComponent ?? "", r.offsetBy(dx: 0, dy: -8), 13.5, ink, .semibold, .center)
-            label(
-                "\(index+1)  /  \(files.count)", r.offsetBy(dx: 0, dy: 10), 11.5, muted, .medium, .center,
+            textLabel(current?.lastPathComponent ?? "", r.offsetBy(dx: 0, dy: -8), .heading, ink, .center)
+            textLabel(
+                "\(index+1)  /  \(files.count)", r.offsetBy(dx: 0, dy: 10), .caption, muted, .center,
                 mono: true)
         case 6:
             drawKomaMark(in: CGRect(x: r.midX - 22, y: r.minY - 10, width: 44, height: 44), accent: accent)
-            label("Open a shoot", r.offsetBy(dx: 0, dy: 12), 26, ink, .semibold, .center)
-            label(
-                "Drop a folder or JPEG here to start editing.", r.offsetBy(dx: 0, dy: 45), 14, muted, .regular,
+            textLabel("Open a shoot", r.offsetBy(dx: 0, dy: 12), .title, ink, .center)
+            textLabel(
+                "Drop a folder or photo here to start editing.", r.offsetBy(dx: 0, dy: 45), .label, muted,
                 .center)
         default: break
         }
@@ -489,17 +559,18 @@ extension Editor: NSViewToolTipOwner {
     private func button(_ t: iris_Item, hot: Bool) {
         let r = t.rect
         let enabled = canUse(t.id)
-        if hot && enabled { box(r, rule, 7) }
-        let tint = !enabled ? color(0x65666a) : hot ? ink : muted
+        let primary = t.id == 6 || (t.id == 1 && t.value == 1)
+        let kind: Component = primary ? .primary : (31...33).contains(t.id) ? .button : .quiet
+        let tint = surface(r, kind, enabled: enabled, selected: t.id == 31 && horizon,
+                           hot: hot, down: pressedControl == t.id)
         switch t.id {
         case 1:
             if t.value == 1 {
-                box(r, hot ? Palette.current.hover : accent, 8)
-                label("Choose folder", r, 14, Palette.current.onAccent, .semibold, .center)
+                textLabel("Choose folder", r, .heading, Palette.current.onAccent, .center)
             } else {
                 symbol("folder", CGPoint(x: r.minX + 15, y: r.midY), 15, muted)
                 if r.width >= 138 {
-                    label(folder?.lastPathComponent ?? "Open folder", r.left(34).right(24), 13, ink, .medium)
+                    textLabel(folder?.lastPathComponent ?? "Open folder", r.left(34).right(24), .control, ink)
                 }
                 symbol("chevron.down", CGPoint(x: r.maxX - 12, y: r.midY), 10, muted)
             }
@@ -513,28 +584,22 @@ extension Editor: NSViewToolTipOwner {
         case 6:
             let isSaved = draft?.record.edit != nil && draft?.dirty == false
             let text = saving ? "Saving…" : isSaved ? "Saved" : "Save edit"
-            box(r, enabled ? (hot ? Palette.current.hover : accent) : raised, 7)
-            let fg = enabled ? Palette.current.onAccent : muted
-            label(text, r.right(saving ? 0 : 24), 13, fg, .semibold, .center)
+            let fg = tint
+            textLabel(text, r.right(saving ? 0 : 24), .heading, fg, .center)
             if !saving {
-                label(isSaved ? "✓" : "⌘S", r.left(77), 11.5, fg.withAlphaComponent(0.8), .medium)
+                textLabel(isSaved ? "✓" : "⌘S", r.left(77), .caption, fg.withAlphaComponent(0.8))
             }
         case 15:
-            symbol("rectangle.split.2x1", CGPoint(x: r.minX + 12, y: r.midY), 13, tint)
-            label("Compare", r.left(24), 12, tint, .semibold)
+            iconTitle("rectangle.split.2x1", "Compare", r, tint)
         case 13:
             symbol("arrow.counterclockwise", CGPoint(x: r.minX + 13, y: r.midY), 12, tint)
-            label(mode == 0 ? "Reset crop" : "Reset color", r.left(26), 12.5, tint, .medium)
+            textLabel(mode == 0 ? "Reset crop" : "Reset color", r.left(26), .control, tint)
         case 14:
-            label("Restore original", r.right(6), 12.5, tint, .medium, .right)
+            textLabel("Restore original", r.right(6), .control, tint, .right)
         case 32, 33:
-            box(r, hot ? rule : raised, 6, edge: color(0x414248))
-            symbol(t.id == 32 ? "rotate.left" : "rotate.right", r.center, 14, ink)
+            symbol(t.id == 32 ? "rotate.left" : "rotate.right", r.center, 14, tint)
         case 31:
-            box(r, horizon ? active : hot ? rule : raised, 6, edge: horizon ? accent : color(0x414248))
-            let fg = horizon ? Palette.current.secondary : ink
-            symbol("level", CGPoint(x: r.midX - 51, y: r.midY), 15, fg)
-            label(horizon ? "Cancel line" : "Draw horizon", r.left(20), 13, fg, .medium, .center)
+            iconTitle("level", horizon ? "Cancel line" : "Draw horizon", r, tint)
         default: break
         }
     }
@@ -545,25 +610,23 @@ extension Editor: NSViewToolTipOwner {
         let raw = before ? iris_Recipe(doc.info, nil) : v
         let size = "\(Int(raw.w.rounded())) × \(Int(raw.h.rounded()))"
         let left = [doc.info.camera, doc.info.exposure].filter { !$0.isEmpty }.joined(separator: "    ·    ")
-        label(
-            left.isEmpty ? "JPEG" : left,
-            r.right(left.count < 52 && r.width > 820 && !before ? r.width / 2 + 90 : 293), 11.5, muted, .medium,
+        textLabel(
+            left.isEmpty ? doc.format.label : left,
+            r.right(left.count < 52 && r.width > 820 && !before ? r.width / 2 + 90 : 293), .caption, muted,
             mono: true)
-        label(size, r, 11.5, ink, .medium, .right, mono: true)
-        var state = doc.record.edit != nil && !before ? "Original kept" : "Original"
-        if doc.dirty && !before {
-            var next = v
-            let plan = iris_save_plan(&next, Double(doc.grid?.width ?? 0), Double(doc.grid?.height ?? 0))
-            switch plan {
-            case 0: state = "Restore original"
-            case 1: state = "Unsaved  ·  Lossless eligible"
-            default: state = "Unsaved  ·  JPEG 98"
+        textLabel(size, r, .caption, ink, .right, mono: true)
+        var state = "Original"
+        if !before {
+            if doc.dirty {
+                state = "Unsaved  ·  \(doc.pendingStatus)"
+            } else if doc.record.edit != nil {
+                state = doc.format.isCompanion ? "TIFF copy saved" : "Original kept"
             }
         }
-        label(batchProgress ?? state, r.right(118), 11.5, doc.dirty && !before ? accent : muted, .medium, .right)
+        textLabel(batchProgress ?? state, r.right(118), .caption, doc.dirty && !before ? accent : muted, .right)
         if left.count < 52 && r.width > 820 && !before && batchProgress == nil {
             let prompt = focus ? "F   Back to edit" : horizon ? "Esc   Cancel" : "Hold Space for original"
-            label(prompt, r, 11.5, dim, .regular, .center)
+            textLabel(prompt, r, .caption, dim, .center)
         }
     }
 
@@ -587,15 +650,15 @@ extension Editor: NSViewToolTipOwner {
         }
         context.restoreGState()
         if selected || hot {
-            box(r.insetBy(dx: -2.5, dy: -2.5), .clear, 6, edge: selected ? accent : muted, width: selected ? 2 : 1)
+            surface(r.insetBy(dx: -3, dy: -3), .thumbnail, selected: selected, hot: hot)
         }
         if drafts[url]?.dirty == true || recordsWithEdits.contains(url) {
-            let dot = CGRect(x: r.maxX - 15, y: r.minY + 5, width: 10, height: 10)
+            let dot = CGRect(x: r.maxX - 13, y: r.minY + 5, width: 8, height: 8)
             box(dot, drafts[url]?.dirty == true ? accent : .white, 5, edge: canvas)
         }
         if comparing && isPick(url) {
             let badge = CGRect(x: r.minX + 4, y: r.maxY - 19, width: 16, height: 16)
-            box(badge, color(0x111214, 0.88), 4)
+            box(badge, color(0x101113, 0.88), 4)
             symbol("star.fill", badge.center, 8, accent)
         }
     }
@@ -617,9 +680,9 @@ extension Editor: NSViewToolTipOwner {
                 (major ? muted : dim).withAlphaComponent(alpha))
             if major {
                 let text = i > 0 ? "+\(i)" : "\(i)"
-                label(
-                    text, CGRect(x: x - 16, y: rect.maxY - 18, width: 32, height: 15), 10.5,
-                    muted.withAlphaComponent(alpha), .medium, .center, mono: true)
+                textLabel(
+                    text, CGRect(x: x - 16, y: rect.maxY - 18, width: 32, height: 15), .caption,
+                    muted.withAlphaComponent(alpha), .center, mono: true)
             }
         }
         box(CGRect(x: rect.midX - 1, y: top - 5, width: 2, height: rect.height - 22), accent, 1)
@@ -633,8 +696,10 @@ extension Editor: NSViewToolTipOwner {
         let title = ["Exposure", "Contrast", "Highlights", "Shadows", "Warmth", "Saturation"][Int(t.value)]
         let value = n == 0 ? "0" : String(format: t.id == 50 ? "%+.2f" : "%+.0f", n)
         let text = CGRect(x: r.minX, y: r.minY + r.height * 0.08, width: r.width, height: 19)
-        label(title, text, 13, ink, .medium)
-        label(value, text, 12.5, n == 0 ? muted : accent, .medium, .right, mono: true)
+        textLabel(title, text, .label, ink)
+        let field = CGRect(x: text.maxX - 52, y: text.midY - 11, width: 52, height: 22)
+        let valueColor = surface(field, .field, selected: n != 0)
+        textLabel(value, field, .caption, valueColor, .center, mono: true)
         let y = r.minY + r.height * 0.70
         let x = r.midX + (r.width / 2 - 5) * n / (t.id == 50 ? 2 : 100)
         if t.id == 54 {
@@ -645,7 +710,7 @@ extension Editor: NSViewToolTipOwner {
             box(CGRect(x: min(x, r.midX), y: y - 1.5, width: abs(x - r.midX), height: 3), accent, 1.5)
         }
         box(CGRect(x: r.midX - 0.5, y: y - 4, width: 1, height: 8), muted)
-        let radius = hot ? 6.5 : 5.5
+        let radius = hot || pressedControl == t.id ? 6.5 : 5.5
         box(CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2), ink, radius, edge: body)
     }
 }

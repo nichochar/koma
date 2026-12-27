@@ -96,16 +96,15 @@ final class Koma: NSObject, NSApplicationDelegate {
 
             Local clients running as your Mac user can request filenames and JPEG previews from the open shoot. Previews may be sent to the agent’s model. Pause access here at any time.
 
-            Drafts Only blocks disk changes. Edit and Save also allows explicit save and restore requests that replace the visible JPEG.
+            Drafts Only blocks disk changes. Edit and Save also allows save and restore requests. These can replace the visible file or write a TIFF beside the original.
             """
         alert.addButton(withTitle: "Done")
         alert.addButton(withTitle: "Copy MCP command")
-        if alert.runModal() == .alertSecondButtonReturn,
-            let path = Bundle.main.path(forResource: "iris", ofType: "py")
-        {
+        if alert.runModal() == .alertSecondButtonReturn {
+            let path = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/koma-mcp").path
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(
-                "/usr/bin/python3 -I '" + path.replacingOccurrences(of: "'", with: "'\\''") + "' mcp",
+                "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "' mcp",
                 forType: .string)
         }
     }
@@ -115,7 +114,7 @@ final class Koma: NSObject, NSApplicationDelegate {
         if item.tag == 90 {
             editor.shortcuts()
         } else if item.tag == 91 {
-            if let url = editor.current { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            if let url = editor.draft?.record.thumbnailURL ?? editor.current { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         } else {
             editor.action(Int32(item.tag))
         }
@@ -143,7 +142,7 @@ final class Koma: NSObject, NSApplicationDelegate {
         app.addItem(withTitle: "Hide Koma", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Koma", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = menu("File")
-        command(file, "Open Folder or JPEG…", "o", 1)
+        command(file, "Open Folder or Photo…", "o", 1)
         command(file, "Show in Finder", "j", 91)
         file.addItem(.separator())
         command(file, "Save Edit", "s", 6)

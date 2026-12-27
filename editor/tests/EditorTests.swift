@@ -110,6 +110,67 @@ struct EditorTests {
         precondition(editor.draft === draft && draft.dirty, "Source verification discarded the visited draft")
     }
 
+    @MainActor static func checkMixedFormats(in folder: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let path = realpath(folder.path, nil)!
+        defer { free(path) }
+        let root = URL(fileURLWithPath: String(cString: path))
+        let png = root.appendingPathComponent("01.PNG")
+        let webp = root.appendingPathComponent("02.WebP")
+        let companion = webp.appendingPathExtension("koma.tif")
+        let independent = root.appendingPathComponent("03.koma.tif")
+        // A synthetic lossless 128 × 96 WebP with green and red halves.
+        let original = Data(base64Encoded: "UklGRioAAABXRUJQVlA4TB0AAAAvf8AXAA9QwPmP+Q8DmbRNpc95TOyI6H9UVQP4ewA=")!
+        try original.write(to: webp)
+        let image = try Imaging.load(webp, maxPixel: 128)
+        for (url, type) in [(png, "public.png"), (independent, "public.tiff")] {
+            let writer = CGImageDestinationCreateWithURL(url as CFURL, type as CFString, 1, nil)!
+            CGImageDestinationAddImage(writer, image, nil)
+            precondition(CGImageDestinationFinalize(writer))
+        }
+        let pngOriginal = try Data(contentsOf: png)
+        let editor = Editor(frame: NSRect(x: 0, y: 0, width: 940, height: 640))
+        editor.open(png)
+        wait("Open mixed shoot") { editor.preview != nil }
+        precondition(editor.files == [png, webp, independent])
+        for url in [png, webp] {
+            let doc = try editor.drafts[url] ?? Draft(url)
+            let prior = doc.revision
+            doc.revision = prior.changed(22)
+            doc.checkpoint(from: prior, align: true)
+            editor.drafts[url] = doc
+        }
+        let jobs = try editor.pendingSaves()
+        precondition(jobs.map { $0.doc.record.outputURL } == [png, companion])
+        precondition(jobs.map { $0.doc.pendingStatus } == ["PNG", "TIFF copy"])
+        var finished = false
+        editor.commitSaves(jobs) { count, _, error in
+            precondition(count == 2 && error == nil, "Mixed save failed \(String(describing: error))")
+            finished = true
+        }
+        wait("Finish mixed save") { finished }
+        let untouched = try Data(contentsOf: webp)
+        precondition(untouched == original)
+        editor.open(png)
+        wait("Reopen mixed shoot") { editor.preview != nil }
+        precondition(editor.files == [png, webp, independent])
+        _ = editor.thumbnail(webp)
+        wait("Saved companion thumbnail") { editor.pending.isEmpty }
+        let thumb = editor.thumbnail(webp)!
+        precondition(thumb.width == thumb.height, "Filmstrip must show the saved TIFF crop")
+        editor.open(companion)
+        wait("Open TIFF companion") { editor.preview != nil }
+        precondition(editor.current == webp && editor.draft?.record.thumbnailURL == companion)
+        precondition(editor.draft?.record.edit?.crop.width == 96)
+        _ = try Archive.restore(Archive.open(png))
+        _ = try Archive.restore(Archive.open(webp))
+        let restored = try Data(contentsOf: png)
+        let preserved = try Data(contentsOf: webp)
+        precondition(restored == pngOriginal && preserved == original && !fm.fileExists(atPath: companion.path))
+        print("Mixed format UI tests passed — save, thumbnail, direct companion open and restore")
+    }
+
     @MainActor static func main() throws {
         let app = NSApplication.shared
         app.appearance = NSAppearance(named: .darkAqua)
@@ -122,6 +183,7 @@ struct EditorTests {
         let root = tmp.appendingPathComponent("Daylight")
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tmp) }
+        try checkMixedFormats(in: tmp.appendingPathComponent("MixedFormats"))
         try checkReplacedPreview(in: tmp.appendingPathComponent("ReplacedPreview"))
         try ReviewTests.run(in: tmp.appendingPathComponent("Review"))
         let source = root.appendingPathComponent("DSCF0001.JPG")

@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 import select
 import socket
 import subprocess
@@ -12,19 +13,6 @@ import time
 from contextlib import ExitStack
 from pathlib import Path
 
-# Override the endpoint *only* in the test client, before entering its main loop.
-CLIENT = """
-import importlib.util, pathlib, sys
-spec = importlib.util.spec_from_file_location('iris', sys.argv[1])
-iris = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(iris)
-iris.SOCKET = pathlib.Path(sys.argv[2])
-iris.APP = iris.SOCKET.parent / 'no-app'
-sys.argv = sys.argv[3:]
-sys.exit(iris.main())
-"""
-
-
 def stop(proc):
     if proc.poll() is None:
         proc.terminate()
@@ -33,7 +21,8 @@ def stop(proc):
 
 def run(harness, helper, root, stack):
     endpoint = root / "agent/editor.sock"
-    command = [sys.executable, "-IBu", "-c", CLIENT, helper, str(endpoint), "iris.py"]
+    os.environ["KOMA_TEST_SOCKET"] = str(endpoint)
+    command = [helper]
     client = subprocess.Popen(command + ["mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     stack.callback(stop, client)
     serial = 0
@@ -87,7 +76,7 @@ def run(harness, helper, root, stack):
     assert any(t["name"] == "iris_batch" for t in tools)
     assert rpc("tools/call", {"name": "other"})["error"]["code"] == -32602
     call("state", error="closed")
-    app = subprocess.Popen([harness, str(root)])
+    app = subprocess.Popen([harness, str(root), "--mixed"])
     stack.callback(stop, app)
     for _ in range(240):
         if endpoint.exists():
@@ -99,11 +88,11 @@ def run(harness, helper, root, stack):
     original = shot.read_bytes()
     archive = shot.parent / ".originals"
     state = call("state")
-    assert state["ready"] and state["count"] == 3 and state["filename"] == shot.name, state
+    assert state["ready"] and state["count"] == 4 and state["filename"] == shot.name, state
     rev = state["revision"]
     assert call("list", start=2, limit=2)["photos"][0]["index"] == 2
     first_sheet = call("contact_sheet", image=True)
-    assert len(first_sheet["photos"]) == 3
+    assert len(first_sheet["photos"]) == 4
     assert call("contact_sheet", image=True)["test_image_digest"] == first_sheet["test_image_digest"]
     first_photo = call("preview", revision=rev, kind="original", image=True)["test_image_digest"]
     call("contact_sheet", limit=13, error="limit")
@@ -129,6 +118,29 @@ def run(harness, helper, root, stack):
         ({"pick": 1}, "pick"),
     ]:
         call("edit", revision=rev, error=error, **bad)
+    for key, value, expected in [
+        ("angle", True, "angle must be a number"), ("reset", "junk", "Invalid reset"),
+        ("turn", False, "Invalid turn"), ("aspect", "foo", "Unknown aspect"),
+        ("aspect", 55, "Invalid aspect"), ("horizon", [2,0,1,1], "horizon must be a number"),
+        ("horizon", [0,1,1], "requires 4"), ("horizon", [0,0,0,0], "longer line"),
+        ("crop", [0,0,2,1], "crop must be a number"), ("crop", [0,0,1], "requires 4"),
+        ("crop", [0,0,0,0], "Crop must fit"), ("exposure", -2.1, "exposure"),
+        ("warmth", True, "warmth must be a number"), ("contrast", "100", "contrast"),
+        ("shadows", None, "shadows"), ("saturation", -101, "saturation"),
+        ("highlights", 105, "highlights")
+    ]:
+        call("edit", revision=rev, error=expected, **{key:value})
+    for aspect, expected in [("free",0), ("2:3",2/3), ("3:2",1.5), ("4:5",0.8), ("5:4",1.25),
+                             ("16:9",16/9),("9:16",9/16),("1:1",1)]:
+        actual=call("edit", revision=rev, preview_only=True, image=True, aspect=aspect, max_pixel=256)
+        assert abs(actual["proposal"]["aspect_lock"]-expected)<0.0001,actual
+    actual=call("edit", revision=rev, preview_only=True, image=True, reset="all",angle=2,turn="left",
+                crop=[.06,.07,.70,.81],warmth=35,saturation=29,contrast=2,highlights=4,shadows=-3,exposure=-.43)
+    assert actual["proposal"]["warmth"]==35 and actual["proposal"]["saturation"]==29
+    assert actual["proposal"]["contrast"]==2 and actual["proposal"]["shadows"]==-3
+    assert actual["proposal"]["highlights"]==4 and actual["proposal"]["exposure"]==-.43
+    assert call("state")["revision"]==rev
+    print("Extra proposal checks passed")
     call("edit", exposure=0.22, error="revision")
     proposed = call("edit", revision=rev, horizon=[0.1, 0.31, 0.9, 0.37], preview_only=True, image=True)
     assert proposed["proposal"]["clockwise_degrees"] < 0
@@ -215,7 +227,7 @@ def run(harness, helper, root, stack):
     def address(row):
         return {key: row[key] for key in ("index", "filename")}
 
-    targets = [address(row) for row in reversed(call("list", start=2)["photos"])]
+    targets = [address(row) for row in reversed(call("list", start=2, limit=2)["photos"])]
     snapshots = {row["filename"]: (shot.parent / row["filename"]).read_bytes() for row in targets}
     rev = restored["revision"]
     call("batch", revision=rev, mode="inspect", items=[], error="1 to 6")
@@ -269,6 +281,19 @@ def run(harness, helper, root, stack):
     outdated = dict(targets[0], frame_revision=latest["photos"][0]["frame_revision"], pick=False)
     call("batch", revision=latest["revision"], mode="apply", items=[outdated], error="frame_revision")
     assert call("state")["review"] == note
+    # Check a non-JPEG in the same shoot via the real app and stdio.
+    png = shot.parent / "Frame 04.png"
+    before = png.read_bytes()
+    fourth = call("select", revision=call("state")["revision"], index=4)
+    assert fourth["format"] == "PNG" and fourth["save_mode"] == "in_place"
+    assert fourth["output_filename"] == png.name
+    edit = call("edit", revision=fourth["revision"], image=True, crop=[0.1, 0.15, 0.8, 0.7])
+    assert edit["draft"]["output"] == "png"
+    saved = call("save", revision=edit["revision"], filename=png.name)
+    assert saved["saved_as"] == png.name and png.read_bytes().startswith(b"\x89PNG")
+    assert png.read_bytes() != before and (archive / png.name).read_bytes() == before
+    call("restore", revision=saved["revision"], filename=png.name)
+    assert png.read_bytes() == before
     manual("disabled")
     call("state", error="paused")
     print(

@@ -19,14 +19,16 @@ enum Imaging {
     private static let jpegtran = URL(fileURLWithPath: "/opt/homebrew/bin/jpegtran")
 
     private enum ImageError: LocalizedError {
-        case unreadable, invalidCrop, renderFailed, writeFailed
+        case unreadable, multipleImages, invalidCrop, renderFailed, writeFailed, unsupportedOutput
 
         var errorDescription: String? {
             switch self {
-            case .unreadable: return "Could not read this JPEG."
+            case .unreadable: return "Could not read this photo. Check the format and filename extension."
+            case .multipleImages: return "Choose a single still image. Sequences and multipage files cannot be edited."
+            case .unsupportedOutput: return "This edit would lose image depth or transparency. The original is unchanged."
             case .invalidCrop: return "The crop is outside the photo or has no area."
             case .renderFailed: return "Could not render the edited photo."
-            case .writeFailed: return "Could not write the edited JPEG."
+            case .writeFailed: return "Could not write the edited photo."
             }
         }
     }
@@ -94,15 +96,14 @@ enum Imaging {
     }
 
     static func losslessCropGrid(_ url: URL) -> CGSize? {
-        guard FileManager.default.isExecutableFile(atPath: jpegtran.path),
+        guard PhotoFormat.forURL(url) == .jpeg,
+              FileManager.default.isExecutableFile(atPath: jpegtran.path),
               let source = try? open(url),
               let properties = try? properties(of: source),
               orientation(properties) == 1,
               let data = try? Data(contentsOf: url, options: .mappedIfSafe),
-              let jpeg = JPEGHeader(data),
-              jpeg.canRetainMetadata(in: data),
-              let frame = jpeg.frame else { return nil }
-        return frame.grid
+              let jpeg = jpegHeader(data), jpeg.retain else { return nil }
+        return CGSize(width: Int(jpeg.tile_w), height: Int(jpeg.tile_h))
     }
 
     /// Returns true when jpegtran wrote the crop without decoding JPEG pixels.
@@ -115,19 +116,30 @@ enum Imaging {
         let angle = edit.angle.truncatingRemainder(dividingBy: 360)
         let crop = try pixelCrop(edit.crop, size: uprightSize, angle: angle)
 
-        let sourceData = try? Data(contentsOf: url, options: .mappedIfSafe)
-        let header = sourceData.flatMap(JPEGHeader.init)
+        guard let format = PhotoFormat.forURL(url),
+              PhotoFormat.forURL(destination)?.rawValue == format.codec.output else { throw ImageError.writeFailed }
+        let sourceData = format == .jpeg ? try? Data(contentsOf: url, options: .mappedIfSafe) : nil
+        let header = sourceData.flatMap(jpegHeader)
         if angle == 0, orientation == 1, isNeutral(edit.tone),
-           let sourceData, let frame = header?.frame, header?.canRetainMetadata(in: sourceData) == true,
-           Int(crop.minX) % Int(frame.grid.width) == 0,
-           Int(crop.minY) % Int(frame.grid.height) == 0,
+           let header, header.retain,
+           Int(crop.minX) % Int(header.tile_w) == 0,
+           Int(crop.minY) % Int(header.tile_h) == 0,
            let jpeg = losslessCrop(url, alongside: destination, crop: crop) {
             try jpeg.write(to: destination, options: .atomic)
             return true
         }
 
-        guard let original = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+        guard let original = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              original.width == Int(orientation >= 5 ? uprightSize.height : uprightSize.width),
+              original.height == Int(orientation >= 5 ? uprightSize.width : uprightSize.height) else {
             throw ImageError.unreadable
+        }
+        // Never publish a lower-precision file over an integer or float master.
+        let depth = (properties[kCGImagePropertyDepth as String] as? NSNumber)?.intValue
+            ?? original.bitsPerComponent
+        guard format.isCompanion || format == .jpeg ||
+            (depth <= 16 && !original.bitmapInfo.contains(.floatComponents)) else {
+            throw ImageError.unsupportedOutput
         }
         let output: CGImage
         if angle == 0, orientation == 1, isNeutral(edit.tone), let clipped = original.cropping(to: crop) {
@@ -144,21 +156,26 @@ enum Imaging {
             let renderRect = CGRect(x: crop.minX, y: uprightSize.height - crop.maxY,
                                     width: crop.width, height: crop.height)
             guard let rendered = rasterize(apply(edit.tone, to: rotated), in: renderRect,
-                                           colorSpace: outputColorSpace(original)) else {
+                                           colorSpace: outputColorSpace(original),
+                                           precision: original.bitsPerComponent > 8 ? .RGBA16 : .RGBA8) else {
                 throw ImageError.renderFailed
             }
             output = rendered
         }
 
         let destinationData = NSMutableData()
-        guard let writer = CGImageDestinationCreateWithData(destinationData, UTType.jpeg.identifier as CFString, 1, nil)
+        guard let writer = CGImageDestinationCreateWithData(destinationData, format.outputUTI as CFString, 1, nil)
         else { throw ImageError.writeFailed }
         var options: [String: Any] = [
-            kCGImageDestinationLossyCompressionQuality as String: 0.98,
             kCGImageDestinationEmbedThumbnail as String: false,
-            kCGImagePropertyOrientation as String: 1,
-            kCGImageDestinationBackgroundColor as String: CGColor(gray: 0, alpha: 1)
+            kCGImagePropertyOrientation as String: 1
         ]
+        if format.codec.quality > 0 {
+            options[kCGImageDestinationLossyCompressionQuality as String] = format.codec.quality
+        }
+        if format == .jpeg {
+            options[kCGImageDestinationBackgroundColor as String] = CGColor(gray: 0, alpha: 1)
+        }
         for key in [kCGImagePropertyGPSDictionary, kCGImagePropertyIPTCDictionary, kCGImagePropertyExifAuxDictionary] {
             options[key as String] = properties[key as String]
         }
@@ -167,30 +184,39 @@ enum Imaging {
         exif[kCGImagePropertyExifPixelYDimension as String] = output.height
         var tiff = dictionary(properties, kCGImagePropertyTIFFDictionary)
         tiff[kCGImagePropertyTIFFOrientation as String] = 1
+        if format.outputUTI == PhotoFormat.tiff.uti {
+            tiff[kCGImagePropertyTIFFCompression as String] = 5 // LZW, including for a previously JPEG-compressed TIFF.
+        }
         options[kCGImagePropertyExifDictionary as String] = exif
         options[kCGImagePropertyTIFFDictionary as String] = tiff
         CGImageDestinationAddImage(writer, output, options as CFDictionary)
         guard CGImageDestinationFinalize(writer) else { throw ImageError.writeFailed }
 
         let encoded = destinationData as Data
+        if format != .jpeg {
+            // Some OS encoders succeed while silently reducing precision or dropping alpha.
+            guard let check = CGImageSourceCreateWithData(encoded as CFData, nil),
+                  CGImageSourceGetType(check) as String? == format.outputUTI,
+                  CGImageSourceGetCount(check) == 1 else { throw ImageError.writeFailed }
+            let result = try self.properties(of: check)
+            guard try self.uprightSize(result) == crop.size, self.orientation(result) == 1 else {
+                throw ImageError.writeFailed
+            }
+            let outputDepth = result[kCGImagePropertyDepth as String] as? Int ?? 0
+            guard iris_output_safe(
+                format.rawValue, Int32(clamping: depth), Int32(clamping: original.bitsPerComponent),
+                Int32(clamping: outputDepth), properties[kCGImagePropertyHasAlpha as String] as? Bool == true,
+                result[kCGImagePropertyHasAlpha as String] as? Bool == true
+            ) else {
+                throw ImageError.unsupportedOutput
+            }
+        }
         // Keep the original EXIF records, including MakerNote and capture-time tags that
         // aren't necessarily rewritten by ImageIO, when the output uses the same color model.
-        if let sourceData, let header,
+        if let sourceData, let header, header.exif > 0,
            original.colorSpace?.model == output.colorSpace?.model,
-           let exifSegment = header.segments.first(where: { $0.isExif(in: sourceData) }),
-           let patchedExif = exifSegment.updatedExif(in: sourceData, width: output.width,
-                                                      height: output.height),
-           let outputHeader = JPEGHeader(encoded) {
-            var result = Data(encoded.prefix(2))
-            result.reserveCapacity(encoded.count + patchedExif.count)
-            // Keep JFIF first for readers that expect it.
-            let prefix = outputHeader.segments.prefix(while: { $0.marker == 0xe0 })
-            for segment in prefix { result.append(encoded[segment.range]) }
-            result.append(patchedExif)
-            for segment in outputHeader.segments.dropFirst(prefix.count) where !segment.isExif(in: encoded) {
-                result.append(encoded[segment.range])
-            }
-            result.append(encoded[outputHeader.scanStart...])
+           let result = rewriteJPEG(encoded, exif: sourceData[Int(header.exif)..<Int(header.exif_end)],
+                                    width: output.width, height: output.height) {
             try result.write(to: destination, options: .atomic)
         } else {
             try encoded.write(to: destination, options: .atomic)
@@ -200,8 +226,14 @@ enum Imaging {
 
     private static func open(_ url: URL) throws -> CGImageSource {
         let options = [kCGImageSourceShouldCache as String: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
-              (CGImageSourceGetType(source) as String?) == UTType.jpeg.identifier else {
+        guard let format = PhotoFormat.forURL(url),
+              let source = CGImageSourceCreateWithURL(url as CFURL, options),
+              let uti = CGImageSourceGetType(source) as String?,
+              format.accepts(uti), CGImageSourceGetStatus(source) == .statusComplete else {
+            throw ImageError.unreadable
+        }
+        guard CGImageSourceGetCount(source) == 1 else { throw ImageError.multipleImages }
+        if format == .raw, UTType(filenameExtension: url.pathExtension.lowercased())?.identifier != uti {
             throw ImageError.unreadable
         }
         return source
@@ -258,9 +290,11 @@ enum Imaging {
         return space
     }
 
-    private static func rasterize(_ image: CIImage, in rect: CGRect, colorSpace: CGColorSpace) -> CGImage? {
-        context.createCGImage(image, from: rect, format: .RGBA8, colorSpace: colorSpace)
-            ?? softwareContext.createCGImage(image, from: rect, format: .RGBA8, colorSpace: colorSpace)
+    private static func rasterize(
+        _ image: CIImage, in rect: CGRect, colorSpace: CGColorSpace, precision: CIFormat = .RGBA8
+    ) -> CGImage? {
+        context.createCGImage(image, from: rect, format: precision, colorSpace: colorSpace)
+            ?? softwareContext.createCGImage(image, from: rect, format: precision, colorSpace: colorSpace)
     }
 
     private static func previewBitmap(
@@ -353,10 +387,38 @@ enum Imaging {
         }
         guard process.terminationStatus == 0,
               let data = try? Data(contentsOf: temporary, options: .mappedIfSafe),
-              let header = JPEGHeader(data),
-              let frame = header.frame,
+              let frame = jpegHeader(data), frame.retain,
               frame.width == Int(crop.width), frame.height == Int(crop.height) else { return nil }
-        return header.removingThumbnails(from: data, width: frame.width, height: frame.height)
+        return rewriteJPEG(data, exif: Data(), width: Int(frame.width), height: Int(frame.height))
+    }
+
+    private static func jpegHeader(_ data: Data) -> iris_JPEGInfo? {
+        data.withUnsafeBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            let info = iris_jpeg_header(bytes.baseAddress, bytes.count)
+            return info.scan > 0 && info.tile_w > 0 && info.tile_h > 0 ? info : nil
+        }
+    }
+
+    // Blood checks each length before applying a marker edit. Keep the output
+    // private until the complete rewrite has succeeded.
+    private static func rewriteJPEG(_ data: Data, exif: Data, width: Int, height: Int) -> Data? {
+        let (capacity, overflow) = data.count.addingReportingOverflow(exif.count)
+        guard !overflow else { return nil }
+        var result = Data(count: capacity)
+        let count = result.withUnsafeMutableBytes { target in
+            data.withUnsafeBytes { input in
+                exif.withUnsafeBytes { metadata in
+                    iris_jpeg_rewrite(input.bindMemory(to: UInt8.self).baseAddress, input.count,
+                                      metadata.bindMemory(to: UInt8.self).baseAddress, metadata.count,
+                                      target.bindMemory(to: UInt8.self).baseAddress, target.count,
+                                      UInt64(width), UInt64(height))
+                }
+            }
+        }
+        guard count > 0, count <= capacity else { return nil }
+        result.count = Int(count)
+        return result
     }
 
     private static func dictionary(_ properties: [String: Any], _ key: CFString) -> [String: Any] {
@@ -371,253 +433,5 @@ enum Imaging {
         guard let number = (properties[key as String] as? NSNumber)?.doubleValue,
               number.isFinite, number > 0 else { return nil }
         return number
-    }
-}
-
-private struct JPEGHeader {
-    struct Segment {
-        let marker: UInt8
-        let range: Range<Int>
-        let payload: Range<Int>
-
-        func starts(with signature: String, in data: Data) -> Bool {
-            data[payload].starts(with: signature.utf8)
-        }
-
-        func isExif(in data: Data) -> Bool {
-            marker == 0xe1 && starts(with: "Exif\0\0", in: data)
-        }
-
-        func updatedExif(in data: Data, width: Int, height: Int) -> Data? {
-            let tiffOffset = payload.lowerBound - range.lowerBound + 6
-            guard var exif = ExifSegment(Data(data[range]), tiffOffset: tiffOffset),
-                  exif.update(width: width, height: height) else { return nil }
-            return exif.bytes
-        }
-    }
-
-    struct Frame {
-        let width: Int
-        let height: Int
-        let grid: CGSize
-    }
-
-    let segments: [Segment]
-    let frame: Frame?
-    let scanStart: Int
-
-    init?(_ data: Data) {
-        guard data.count >= 4, data[0] == 0xff, data[1] == 0xd8 else { return nil }
-        var segments: [Segment] = []
-        var frame: Frame?
-        var position = 2
-        let frameMarkers: Set<UInt8> = [0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7,
-                                         0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]
-        while position < data.count {
-            let start = position
-            guard data[position] == 0xff else { return nil }
-            while position < data.count, data[position] == 0xff { position += 1 }
-            guard position < data.count else { return nil }
-            let marker = data[position]
-            position += 1
-            if marker == 0xda {
-                self.segments = segments
-                self.frame = frame
-                scanStart = start
-                return
-            }
-            guard position + 2 <= data.count else { return nil }
-            let length = Int(data[position]) * 256 + Int(data[position + 1])
-            guard length >= 2, position + length <= data.count else { return nil }
-            let payload = position + 2 ..< position + length
-            let segment = Segment(marker: marker, range: start ..< position + length, payload: payload)
-            if frameMarkers.contains(marker) {
-                frame = Self.readFrame(data, payload)
-            }
-            segments.append(segment)
-            position += length
-        }
-        return nil
-    }
-
-    private static func readFrame(_ data: Data, _ payload: Range<Int>) -> Frame? {
-        let start = payload.lowerBound
-        guard payload.count >= 6 else { return nil }
-        let height = Int(data[start + 1]) * 256 + Int(data[start + 2])
-        let width = Int(data[start + 3]) * 256 + Int(data[start + 4])
-        let components = Int(data[start + 5])
-        guard width > 0, height > 0, components > 0, payload.count >= 6 + components * 3 else { return nil }
-        // libjpeg treats a one-component crop as an 8x8 block even with larger sampling factors.
-        if components == 1 {
-            return Frame(width: width, height: height, grid: CGSize(width: 8, height: 8))
-        }
-        var maxHorizontal = 1
-        var maxVertical = 1
-        for component in 0..<components {
-            let sampling = data[start + 7 + component * 3]
-            maxHorizontal = max(maxHorizontal, Int(sampling >> 4))
-            maxVertical = max(maxVertical, Int(sampling & 0x0f))
-        }
-        return Frame(width: width, height: height,
-                     grid: CGSize(width: 8 * maxHorizontal, height: 8 * maxVertical))
-    }
-
-    func removingThumbnails(from data: Data, width: Int, height: Int) -> Data? {
-        var result = Data(data.prefix(2))
-        result.reserveCapacity(data.count)
-        for segment in segments {
-            if segment.isExif(in: data) {
-                guard let patched = segment.updatedExif(in: data, width: width, height: height) else { return nil }
-                result.append(patched)
-            } else if segment.marker == 0xe0, segment.starts(with: "JFXX\0", in: data) {
-                continue
-            } else if segment.marker == 0xe0, segment.starts(with: "JFIF\0", in: data),
-                      segment.payload.count > 14 {
-                // Keep JFIF density and replace the two thumbnail dimensions with zero.
-                result.append(contentsOf: [0xff, 0xe0, 0x00, 0x10])
-                result.append(data[segment.payload.prefix(12)])
-                result.append(contentsOf: [0, 0])
-            } else if segment.marker == 0xed, segment.starts(with: "Photoshop 3.0\0", in: data) {
-                guard let patched = Self.withoutPhotoshopThumbnail(data, segment) else { return nil }
-                result.append(patched)
-            } else {
-                result.append(data[segment.range])
-            }
-        }
-        result.append(data[scanStart...])
-        return result
-    }
-
-    func canRetainMetadata(in data: Data) -> Bool {
-        // JPEG derivatives omit auxiliary pictures and XMP-embedded preview images.
-        // Fall back to ImageIO when copied markers would retain their old references.
-        !segments.contains { segment in
-            if segment.marker == 0xe2, segment.starts(with: "MPF\0", in: data) { return true }
-            if segment.marker == 0xe1, segment.starts(with: "http://ns.adobe.com/", in: data) {
-                return data[segment.payload].range(of: Data("Thumbnails".utf8)) != nil
-            }
-            return false
-        }
-    }
-
-    private static func withoutPhotoshopThumbnail(_ data: Data, _ segment: Segment) -> Data? {
-        var result = Data([0xff, 0xed, 0, 0])
-        result.append(data[segment.payload.prefix(14)])
-        var start = segment.payload.lowerBound + 14
-        while start < segment.payload.upperBound {
-            guard start + 7 <= segment.payload.upperBound,
-                  data[start ..< start + 4].starts(with: "8BIM".utf8) else { return nil }
-            let identifier = Int(data[start + 4]) * 256 + Int(data[start + 5])
-            let nameBytes = Int(data[start + 6]) + 1
-            let sizeOffset = start + 6 + nameBytes + nameBytes % 2
-            guard sizeOffset + 4 <= segment.payload.upperBound else { return nil }
-            var size = 0
-            for byte in data[sizeOffset ..< sizeOffset + 4] { size = size * 256 + Int(byte) }
-            let end = sizeOffset + 4 + size + size % 2
-            guard end <= segment.payload.upperBound else { return nil }
-            if identifier != 0x0409, identifier != 0x040c {
-                result.append(data[start..<end])
-            }
-            start = end
-        }
-        let length = result.count - 2
-        result[2] = UInt8(length >> 8)
-        result[3] = UInt8(length & 0xff)
-        return result
-    }
-}
-
-/// Edits TIFF values in place so offsets inside proprietary EXIF tags stay intact.
-private struct ExifSegment {
-    var bytes: Data
-    let base: Int
-    let littleEndian: Bool
-
-    init?(_ bytes: Data, tiffOffset: Int) {
-        guard tiffOffset + 8 <= bytes.count else { return nil }
-        let order = bytes[tiffOffset ..< tiffOffset + 2]
-        guard order.elementsEqual([0x49, 0x49]) || order.elementsEqual([0x4d, 0x4d]) else { return nil }
-        self.bytes = bytes
-        base = tiffOffset
-        littleEndian = bytes[tiffOffset] == 0x49
-        guard read(base + 2, count: 2) == 42 else { return nil }
-    }
-
-    mutating func update(width: Int, height: Int) -> Bool {
-        guard let rootOffset = read(base + 4, count: 4),
-              let primary = directory(rootOffset) else { return false }
-        var exifOffset: Int?
-        for entry in primary.entries {
-            switch read(entry, count: 2) {
-            case 0x0100: updateValue(entry, width)
-            case 0x0101: updateValue(entry, height)
-            case 0x0112: updateValue(entry, 1)
-            case 0x8769: exifOffset = read(entry + 8, count: 4)
-            default: break
-            }
-        }
-        if let exifOffset {
-            guard let exif = directory(exifOffset) else { return false }
-            for entry in exif.entries {
-                switch read(entry, count: 2) {
-                case 0xa002: updateValue(entry, width)
-                case 0xa003: updateValue(entry, height)
-                default: break
-                }
-            }
-        }
-        if let thumbnailOffset = read(primary.next, count: 4), thumbnailOffset > 0,
-           let thumbnail = directory(thumbnailOffset) {
-            var jpegOffset: Int?
-            var jpegSize: Int?
-            for entry in thumbnail.entries {
-                switch read(entry, count: 2) {
-                case 0x0201: jpegOffset = read(entry + 8, count: 4)
-                case 0x0202: jpegSize = read(entry + 8, count: 4)
-                default: break
-                }
-            }
-            // Blank a recognized JPEG preview and unlink the thumbnail directory.
-            if let jpegOffset, let jpegSize, jpegSize >= 4, base + jpegOffset + jpegSize <= bytes.count,
-               bytes[base + jpegOffset] == 0xff, bytes[base + jpegOffset + 1] == 0xd8 {
-                bytes.resetBytes(in: base + jpegOffset ..< base + jpegOffset + jpegSize)
-            }
-        }
-        write(primary.next, 0, count: 4)
-        return true
-    }
-
-    private func directory(_ offset: Int) -> (entries: StrideTo<Int>, next: Int)? {
-        let start = base + offset
-        guard offset >= 8, let count = read(start, count: 2) else { return nil }
-        let next = start + 2 + count * 12
-        guard next + 4 <= bytes.count else { return nil }
-        return (stride(from: start + 2, to: next, by: 12), next)
-    }
-
-    private mutating func updateValue(_ entry: Int, _ value: Int) {
-        guard read(entry + 4, count: 4) == 1 else { return }
-        switch read(entry + 2, count: 2) {
-        case 3: write(entry + 8, value, count: 2)
-        case 4: write(entry + 8, value, count: 4)
-        default: break
-        }
-    }
-
-    private func read(_ position: Int, count: Int) -> Int? {
-        guard position >= base, position + count <= bytes.count else { return nil }
-        var result = 0
-        for offset in 0..<count {
-            let shift = (littleEndian ? offset : count - 1 - offset) * 8
-            result |= Int(bytes[position + offset]) << shift
-        }
-        return result
-    }
-
-    private mutating func write(_ position: Int, _ value: Int, count: Int) {
-        for offset in 0..<count {
-            let shift = (littleEndian ? offset : count - 1 - offset) * 8
-            bytes[position + offset] = UInt8(truncatingIfNeeded: value >> shift)
-        }
     }
 }

@@ -22,7 +22,7 @@ The **Agents** menu remembers the last choice on this Mac.
 | --- | --- |
 | Pause Access | Disconnect the local socket and block new requests. A save already in progress can finish. |
 | Drafts Only (default) | See photo previews and filenames, navigate, change the view, edit drafts and use the shared undo and redo history. |
-| Edit and Save | Also save or restore an individual JPEG by exact filename and revision. |
+| Edit and Save | Also save or restore an individual photo by exact filename and revision. |
 
 The MCP helper runs locally over standard input and output. It connects to
 a Unix socket restricted to your Mac account. Any local process running
@@ -31,13 +31,12 @@ no network listener. A connected agent can send returned images, filenames
 and other tool results to its model provider. The preview renderer omits
 camera EXIF and GPS metadata. The subject matter remains visible.
 
-Tools operate on the open shoot. To switch folders, drop a folder or JPEG
+Tools operate on the open shoot. To switch folders, drop a folder or photo
 on Koma, press **⌘O**, or ask an agent to bring up the Mac file picker.
 The protocol accepts no arbitrary filesystem paths. The agent can't change
 its own access level. There is no sync or delete command.
 
-Saving and restoring use the same archive as the Mac controls. Both
-replace the visible JPEG under its existing name. Agents are instructed to
+Saving and restoring use the same archive as the Mac controls. The `format`, `save_mode` and `output_filename` fields show the source type and destination before a save. An `in_place` save replaces the visible file. A `companion` save creates or updates a separate `.koma.tif`. Always address the source filename. Check `saved_as` in a successful save response, especially when advancing. Restoring a companion moves the verified TIFF to the hidden archive. Agents are instructed to
 leave edits as drafts unless asked to save. In **Edit and Save**, explicit
 tool calls can write without an additional confirmation dialog. Choose
 **Drafts Only** to enforce review. See [What Save does](README.md#what-save-does)
@@ -45,12 +44,12 @@ for JPEG quality, metadata and recovery.
 
 ## Connect a client
 
-Under **Agents → Connect an Agent…**, choose **Copy MCP command**. For
-a client that takes separate fields, the program is `/usr/bin/python3`
-with arguments `-I`, the absolute path to
-`Koma.app/Contents/Resources/iris.py`, and `mcp`. The helper needs only
-Python's standard library and supports stdio tool discovery while Koma is
-closed. Use the Python supplied with the Xcode command-line tools.
+In **Agents → Connect an Agent…**, choose **Copy MCP command**. For
+clients that take separate fields, use the absolute path to
+`Koma.app/Contents/MacOS/koma-mcp` as the executable with the single argument
+`mcp`. The native Blood helper uses standard input and output. It supports
+tool discovery while the editor is closed. If you configured Koma 1.3,
+replace the old Python command with the native one and restart the client.
 
 For Codex, the project-local entry in a trusted checkout's
 `.codex/config.toml` looks like this. Replace the example path with the
@@ -58,12 +57,12 @@ actual app location. Keep this local file out of version control.
 
 ```toml
 [mcp_servers.koma]
-command = "/usr/bin/python3"
-args = ["-I", "/absolute/path/to/Koma.app/Contents/Resources/iris.py", "mcp"]
+command = "/Applications/Koma.app/Contents/MacOS/koma-mcp"
+args = ["mcp"]
 ```
 
 Open a fresh chat in the project if an existing chat hasn't picked up the
-tools. The bundled helper is called `iris.py` and the MCP tools use the
+tools. The MCP tools use the
 `iris_` prefix for compatibility. Use the `koma` server name in your client.
 
 ## Tool reference
@@ -80,8 +79,8 @@ tools. The bundled helper is called `iris.py` and the MCP tools use the
 | `iris_edit` | Try a proposal with `preview_only: true` or apply one undoable edit. Both return the result as JPEG. |
 | `iris_history` | Undo or redo one step on the current photo. This includes manual edits. |
 | `iris_view` | Set Crop or Adjust, guides, clean preview, detail zoom, Compare, its crop outline or the interface palette. |
-| `iris_save` | Save a draft and optionally advance. Check the returned `lossless` flag. |
-| `iris_restore` | Replace a clean saved edit with its exact archived original. |
+| `iris_save` | Save a draft and optionally advance. Check `saved_as` and the JPEG `lossless` flag. |
+| `iris_restore` | Restore the archived original or retire the matching TIFF companion. |
 
 Read `iris_state` and inspect the relevant image before editing. Carry the
 latest `revision` into selection, preview, edit, batch, history, view, save
@@ -133,7 +132,7 @@ multiple frames, or a larger JPEG for one frame. Use a single item with
 3. When ready, send `mode: "apply"` with the revisions and proposed
    edit fields. Koma validates the whole batch before applying it.
    Each changed photo gets one undo step and a new `frame_revision`.
-   Apply returns the resulting draft settings and leaves the JPEGs on disk
+   Apply returns the resulting draft settings and leaves the photos on disk
    untouched.
 
 An item can also include a plain-language `reason` of up to 240 characters
@@ -153,12 +152,13 @@ revision.
 ## Command line
 
 The same tools work from a shell without an MCP client. Drop the `iris_`
-prefix. Run these commands from the repository root with Koma open.
+prefix. With Koma installed in Applications and open, try these commands.
 
 ```sh
-/usr/bin/python3 -I editor/iris.py tools
-/usr/bin/python3 -I editor/iris.py state
-/usr/bin/python3 -I editor/iris.py list '{"start":1,"limit":6}'
+koma=/Applications/Koma.app/Contents/MacOS/koma-mcp
+"$koma" tools
+"$koma" state
+"$koma" list '{"start":1,"limit":6}'
 ```
 
 For a non-mutating visual proposal, use the revision from the current
@@ -167,7 +167,7 @@ The CLI prints JSON and only writes the preview when given `--image`.
 
 ```sh
 preview_dir="$(mktemp -d)"
-/usr/bin/python3 -I editor/iris.py edit \
+"$koma" edit \
   '{"revision":"REPLACE_WITH_CURRENT_REVISION","aspect":"4:5","shadows":8,"preview_only":true}' \
   --image "$preview_dir/portrait.jpg"
 ```

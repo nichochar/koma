@@ -1,0 +1,103 @@
+namespace koma
+
+priv fn quoted(v: str) -> str { std.json.encode(v) }
+
+priv fn key(v: std.json.Value, name: str) -> str {
+    let .Some(field) = v.get_view(name) else { return "" }
+    match field.as_str() { .Some(s) => s, .None => "" }
+}
+
+priv fn unavailable() -> str {
+    "{\"error\":\"Koma is closed or agent access is paused. Open Koma and check the Agents menu.\"}"
+}
+
+// Wait only on backpressure. One deadline covers the entire request,
+// including a peer that sends a partial JSON line and then stops.
+priv fn ready(socket: std.os.Fd, writing: bool, deadline: u64) -> bool
+    needs { std.sys.Clock, std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    let result = try {
+        let events = Vec<std.sys.PollEvent>.new()
+        let interest = if writing { std.sys.Interest.of(.Writable) } else { std.sys.Interest.of(.Readable) }
+        std.sys.Poll.register_fd(mut poller, socket.borrow(), std.sys.Token { raw: 1 }, interest)?
+        loop {
+            let now = std.sys.Clock.now()
+            if now >= deadline { break false }
+            if std.sys.Poll.wait(mut poller, mut events, .Some(deadline - now))? > 0 { break true }
+        }
+    }
+    std.sys.Poll.close(mut poller)?
+    result?
+}
+
+priv fn receive(socket: std.os.Fd, uid: u32, data: str) -> str
+    needs { std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError } {
+    if std.sys.Unix.peer(socket)?.uid() != uid {
+        return "{\"error\":\"Wrong account on Koma socket.\"}"
+    }
+    let deadline = std.sys.Clock.now() + 36_000_000_000
+    std.sys.Net.set_nonblocking(socket, true)?
+    let bytes: [u8] = data
+    let sent: u64 = 0
+    while sent < data.len() {
+        if std.sys.Clock.now() >= deadline { return "" }
+        match try std.sys.Net.send_vectored2(socket, bytes[sent..data.len()], b"") {
+            .Ok(n) => {
+                if n == 0 { return "" }
+                sent += n
+            },
+            .Err(e) if e.kind is .WouldBlock => {
+                if !ready(socket, true, deadline)? { return "" }
+            },
+            .Err(e) => fail e,
+        }
+    }
+    let limit: u64 = 16 * 1024 * 1024
+    let answer = std.bytes.Bytes.with_capacity(limit)
+    while answer.len() < limit && std.sys.Clock.now() < deadline {
+        let room = limit - answer.len()
+        match try std.sys.Net.recv_upto(socket, mut answer, room) {
+            .Ok(n) => {
+                if n == 0 { break }
+                if answer.view_of()[answer.len() - 1] == '\n' { return std.bytes.Bytes.into_str(move answer) ?? "" }
+            },
+            .Err(e) if e.kind is .WouldBlock => {
+                if !ready(socket, false, deadline)? { break }
+            },
+            .Err(e) => fail e,
+        }
+    }
+    ""
+}
+
+priv fn exchange(path: str, app: str, tool: str, args: std.json.Value) -> str
+    needs { std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Process } {
+    let .Some(uid) = std.os.current_euid() else { return unavailable() }
+    let data = "{\"tool\":${quoted(tool)},\"arguments\":${args.encode()}}\n"
+    if data.len() > 65536 { return "{\"error\":\"Request too large.\"}" }
+    // Only retry connection setup, never an edit already sent.
+    for attempt in 0..61 {
+        if (try std.sys.Unix.connect(path)) is .Ok(sock) {
+            defer std.sys.Net.close_quiet(move sock)
+            return receive(sock, uid, data) ?? ""
+        }
+        if tool != "iris_open" || app.is_empty() { break }
+        if attempt == 0 {
+            let command = std.sys.command("/usr/bin/open")
+            std.sys.arg(mut command, app)
+            std.sys.timeout(mut command, 8_000_000_000)
+            let .Ok(result) = try std.sys.Process.run_status(command) else { return unavailable() }
+            if result.timed_out || !(result.status is .Code { code: 0 }) { return unavailable() }
+        }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    unavailable()
+}
+
+priv fn emit(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if s.len() < 4096 { std.sys.Stdio.write_out("$s\n")? }
+    else {
+        std.sys.Stdio.write_out(s)?
+        std.sys.Stdio.write_out(b"\n")?
+    }
+}

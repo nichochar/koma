@@ -216,7 +216,7 @@ final class AgentSocket {
         do {
             var data: Data
             if JSONSerialization.isValidJSONObject(response),
-               let json = try? JSONSerialization.data(withJSONObject: response), json.count <= outputLimit {
+               let json = try? JSONSerialization.data(withJSONObject: response, options: [.withoutEscapingSlashes]), json.count <= outputLimit {
                 data = json
             } else {
                 data = Data("{\"error\":\"Agent response is invalid or too large\"}".utf8)

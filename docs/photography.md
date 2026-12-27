@@ -1,6 +1,6 @@
 # Photography
 
-The screenshots show Koma editing a sample folder called *North Atlantic*. The photographs appear under the [Unsplash License](https://unsplash.com/license). Their photographers retain copyright. The MIT license in this repository covers Koma's code, documentation and original artwork.
+The screenshots and interactive examples show Koma editing a sample folder called *North Atlantic*. The photographs appear under the [Unsplash License](https://unsplash.com/license). Their photographers retain copyright. The MIT license in this repository covers Koma's code, documentation and original artwork.
 
 1. [Jean Carlo Emer](https://unsplash.com/photos/white-lighthouse-on-a-rugged-cliff-by-the-ocean-QDEXHid5sAM)
 2. [Bernd 📷 Dittrich](https://unsplash.com/photos/an-aerial-view-of-a-black-sand-beach-uAKjswTXQF4)

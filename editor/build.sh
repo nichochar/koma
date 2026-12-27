@@ -18,6 +18,13 @@ fi
     "$bin" build iris --emit staticlib --release --emit-header "$out/iris.h" -o "$out/libiris.a"
     if [[ "${1:-}" == test ]]; then "$bin" test --engine native; fi
 )
+(
+    cd bridge
+    "$bin" load .
+    "$bin" build koma.main --release -o "$out/koma-mcp"
+    if [[ "${1:-}" == test ]]; then "$bin" test --engine native; fi
+)
+link=(-import-objc-header "$out/iris.h" "$out/libiris.a")
 swift=(xcrun swiftc -swift-version 5 -target arm64-apple-macosx15.0 -module-cache-path "$root/.local/swift-cache" -parse-as-library)
 sources=(editor/{Models,Archive,Imaging,Session,SaveAll,ReviewGrid,Compare,Paint,Palette,KomaMark,Interactions,Window,AgentCommands,AgentImages,AgentSocket}.swift -import-objc-header "$out/iris.h" "$out/libiris.a")
 bundle="${KOMA_APP_PATH:-${IRIS_APP_PATH:-$root/Koma.app}}"
@@ -29,7 +36,12 @@ if [[ ! -f "$out/Koma.icns" || editor/Icon.swift -nt "$out/Koma.icns" || editor/
 fi
 cp "$out/Koma.icns" "$app/Resources"
 cp editor/Info.plist "$app"
-cp editor/iris.py LICENSE THIRD-PARTY-NOTICES.md "$app/Resources/"
+cp "$out/koma-mcp" "$app/MacOS/koma-mcp"
+codesign --force --sign - "$app/MacOS/koma-mcp"
+rm -f "$app/Resources/iris.py"
+cp editor/Resources/InterVariable.ttf "$out/"
+cp editor/Resources/{InterVariable.ttf,Inter-LICENSE.txt} "$app/Resources/"
+cp bridge/tools.json LICENSE THIRD-PARTY-NOTICES.md "$app/Resources/"
 # Ship the toolchain's notices alongside its linked runtime.
 mkdir -p "$app/Resources/Blood"
 cp "$tools"/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} "$app/Resources/Blood/"
@@ -41,15 +53,17 @@ codesign --verify --strict "$bundle"
 echo "Built $bundle"
 if [[ "${1:-}" == test ]]; then
     for name in Archive Imaging; do
-        "${swift[@]}" editor/Models.swift "editor/$name.swift" "editor/tests/${name}Tests.swift" -o "$out/${name}Tests"
+        "${swift[@]}" editor/Models.swift "editor/$name.swift" "editor/tests/${name}Tests.swift" "${link[@]}" -o "$out/${name}Tests"
         "$out/${name}Tests"
     done
+    "${swift[@]}" editor/{Models,Archive,Imaging}.swift editor/tests/FormatTests.swift "${link[@]}" -o "$out/FormatTests"
+    "$out/FormatTests"
     "${swift[@]}" -O "${sources[@]}" editor/tests/{EditorTests,PaletteTests,CompareTests,ReviewTests}.swift -o "$out/EditorTests"
     "$out/EditorTests"
     "${swift[@]}" editor/AgentSocket.swift editor/tests/SocketTests.swift -o "$out/SocketTests"
     "$out/SocketTests"
-    "${swift[@]}" editor/Models.swift editor/Imaging.swift editor/AgentImages.swift editor/tests/AgentImageTests.swift -o "$out/AgentImageTests"
+    "${swift[@]}" editor/Models.swift editor/Imaging.swift editor/AgentImages.swift editor/tests/AgentImageTests.swift "${link[@]}" -o "$out/AgentImageTests"
     "$out/AgentImageTests"
     "${swift[@]}" "${sources[@]}" editor/tests/AgentHarness.swift -o "$out/AgentHarness"
-    /usr/bin/python3 -I editor/tests/agent_test.py "$out/AgentHarness" "$app/Resources/iris.py"
+    /usr/bin/python3 -I editor/tests/agent_test.py "$out/AgentHarness" "$app/MacOS/koma-mcp"
 fi

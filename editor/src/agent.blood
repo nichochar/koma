@@ -38,3 +38,107 @@ test "agent crop is relative to the visible draft and rejects overflow atomicall
     assert r.angle == -6.8 && valid(r)
     assert preview_region(mut r, 0.25, 0.1, 0.6, 0.7) && valid(r)
 }
+
+// A decoded proposal is independent of the transport. Ordinals are one-based
+// for reset, turn and aspect. Zero means the field was omitted. The low six
+// mask bits distinguish an explicit zero tone from one left unchanged. Bit 6
+// marks a supplied angle. Coordinate arrays use -1 for invalid JSON shape.
+@repr(C) @derive(Copy)
+pub struct Proposal {
+    reset: i32, turn: i32, aspect: i32, mask: i32, horizon: i32, crop: i32
+    angle: f64, ax: f64, ay: f64, bx: f64, by: f64
+    left: f64, top: f64, width: f64, height: f64
+    exposure: f64, contrast: f64, highlights: f64, shadows: f64, warmth: f64, saturation: f64
+    grid_x: f64, grid_y: f64
+}
+
+priv fn normalized(a: f64, b: f64, c: f64, d: f64) -> bool {
+    a >= 0.0 && a <= 1.0 && b >= 0.0 && b <= 1.0 && c >= 0.0 && c <= 1.0 && d >= 0.0 && d <= 1.0
+}
+
+// Single and batch proposals go through the same ordered transaction. Status
+// codes identify the offending field. A failed proposal leaves all pixels,
+// locks, tone values and orientation unchanged.
+@export("iris_propose")
+pub fn propose(mut r: Recipe, p: Proposal) -> i32 {
+    if p.reset < 0 || p.reset > 3 { return 1 }
+    if p.turn < 0 || p.turn > 2 { return 2 }
+    let angled = p.mask & 64 != 0
+    if angled && !(p.angle >= -44.9 && p.angle <= 44.9) { return 3 }
+    let next = r.clone()
+    if p.reset == 1 || p.reset == 3 { change(mut next, 13, 0.0, 0.0) }
+    if p.reset == 2 || p.reset == 3 { change(mut next, 13, 1.0, 0.0) }
+    if p.turn != 0 { change(mut next, 31 + p.turn, 0.0, 0.0) }
+    if angled { change(mut next, 30, p.angle, 0.0) }
+
+    if p.horizon != 0 {
+        if p.horizon != 4 { return 4 }
+        if !normalized(p.ax, p.ay, p.bx, p.by) { return 5 }
+        if angled || p.reset != 0 || p.turn != 0 || p.crop != 0 || p.aspect != 0 ||
+           !horizon_line(mut next, p.ax, p.ay, p.bx, p.by) { return 6 }
+    }
+    if p.crop != 0 {
+        if p.crop != 4 { return 7 }
+        if !normalized(p.left, p.top, p.width, p.height) { return 8 }
+        if !preview_region(mut next, p.left, p.top, p.width, p.height) { return 9 }
+    }
+    if p.aspect == -1 { return 10 }
+    if p.aspect < 0 || p.aspect > 10 { return 11 }
+    if p.aspect == 10 {
+        change(mut next, 12, 0.0, 0.0)
+    } else if p.aspect != 0 {
+        let swapped = p.aspect >= 7
+        let preset = if swapped { p.aspect - 4 } else { p.aspect - 1 }
+        next.flip = if swapped { 1 } else { 0 }
+        change(mut next, 20 + preset, 0.0, 0.0)
+    }
+    let tones = [p.exposure, p.contrast, p.highlights, p.shadows, p.warmth, p.saturation]
+    for i in 0..6 {
+        if (p.mask >> i.to_i32()) & 1 != 0 {
+            let limit = if i == 0 { 2.0 } else { 100.0 }
+            let v = tones[i]
+            if !(v >= -limit && v <= limit) { return 12 + i.to_i32() }
+            change(mut next, 50 + i.to_i32(), v, 0.0)
+        }
+    }
+    if next.x != r.x || next.y != r.y || next.w != r.w || next.h != r.h {
+        let neutral = next.exposure == 0.0 && next.contrast == 0.0 && next.highlights == 0.0 &&
+                      next.shadows == 0.0 && next.warmth == 0.0 && next.saturation == 0.0
+        if neutral {
+            snap(mut next, p.grid_x.max(1.0), p.grid_y.max(1.0))
+        } else { snap(mut next, 1.0, 1.0) }
+    }
+    if p.mask < 0 || p.mask > 127 || !valid(next) { return 18 }
+    r = move next
+    0
+}
+
+test "proposals validate atomically and use the JPEG grid only for neutral tones" {
+    let r = Recipe { iw: 1000.0, ih: 800.0, x: 0.0, y: 0.0, w: 1000.0, h: 800.0,
+        angle: 0.0, exposure: 0.5, contrast: 0.0, highlights: 0.0, shadows: 0.0, warmth: 0.0, saturation: 0.0,
+        lock: 0, flip: 0 }
+    let p = Proposal { reset: 3, turn: 0, aspect: 0, mask: 32, horizon: 0, crop: 4,
+        angle: 0.0, ax: 0.0, ay: 0.0, bx: 1.0, by: 0.1,
+        left: 0.1, top: 0.1, width: 0.8, height: 0.7,
+        exposure: 0.0, contrast: 0.0, highlights: 0.0, shadows: 0.0, warmth: 0.0, saturation: -101.0,
+        grid_x: 16.0, grid_y: 16.0 }
+    assert propose(mut r, p) == 17 && r.exposure == 0.5 && r.w == 1000.0
+    p.saturation = 0.0
+    assert propose(mut r, p) == 0 && r.exposure == 0.0 && r.x == 96.0
+    p.saturation = 12.0
+    assert propose(mut r, p) == 0 && r.saturation == 12.0 && r.x == 100.0
+    p.horizon = 4
+    assert propose(mut r, p) == 6 && r.x == 100.0
+    p.crop = 0
+    p.reset = 0
+    assert propose(mut r, p) == 0 && r.angle < 0.0
+    p.horizon = 0
+    p.reset = 1
+    p.turn = 2
+    p.aspect = 7
+    assert propose(mut r, p) == 0 && r.flip == 1 && r.lock == 3 && r.angle == 90.0
+    assert r.saturation == 12.0
+    p.mask = 64
+    p.angle = 45.0
+    assert propose(mut r, p) == 3 && r.angle == 90.0
+}

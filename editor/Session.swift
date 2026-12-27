@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 extension iris_Recipe {
     init(_ info: ImageInfo, _ edit: Edit?) {
@@ -60,6 +61,7 @@ final class Draft {
     private(set) var generation: UInt64 = 0
     var record: PhotoRecord { didSet { generation &+= 1 } }
     let info: ImageInfo
+    let format: PhotoFormat
     let grid: CGSize?
     var revision: iris_Recipe { didSet { generation &+= 1 } }
     private(set) var review: ReviewNote?
@@ -67,7 +69,22 @@ final class Draft {
     var redo = [Step]()
     var dirty: Bool { revision.edit != iris_Recipe(info, record.edit).edit }
 
+    var savePlan: Int32 {
+        var current = revision
+        return format.savePlan(&current, Double(grid?.width ?? 0), Double(grid?.height ?? 0))
+    }
+
+    var pendingStatus: String {
+        switch savePlan {
+        case 0: return "Restore original"
+        case 1: return "Lossless eligible"
+        default: return format.outputLabel
+        }
+    }
+
     init(_ url: URL) throws {
+        guard let format = PhotoFormat.forURL(url) else { throw ArchiveError.unrecognized(url) }
+        self.format = format
         let file = try Archive.open(url)
         let meta = try Imaging.info(file.source)
         record = file
@@ -158,6 +175,7 @@ final class Editor: NSView, NSWindowDelegate {
     var saving = false
     var drag: Gesture?
     var hover: Int32 = 0
+    var pressedControl: Int32 = 0
     var problem: String?
     var notice: String?
     var noticeTimer: Timer?
@@ -296,7 +314,7 @@ final class Editor: NSView, NSWindowDelegate {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
-        panel.allowedContentTypes = [.jpeg]
+        panel.allowedContentTypes = PhotoFormat.extensions.compactMap { UTType(filenameExtension: $0) }
         panel.directoryURL =
             folder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")
         panel.prompt = "Open"
@@ -308,27 +326,40 @@ final class Editor: NSView, NSWindowDelegate {
         let url = selection.standardizedFileURL.resolvingSymlinksInPath()
         let directory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
         let root = directory ? url : url.deletingLastPathComponent()
-        guard !root.pathComponents.contains(".originals") else {
+        guard !root.pathComponents.contains(where: { $0.lowercased() == ".originals" }) else {
             flash("Open the visible photo to protect its original.")
             return
         }
         do {
-            let urls = try FileManager.default.contentsOfDirectory(
+            let candidates = try FileManager.default.contentsOfDirectory(
                 at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
                 options: [.skipsHiddenFiles]
             )
             .filter { file in
-                guard ["jpeg", "jpg"].contains(file.pathExtension.lowercased()),
+                guard PhotoFormat.forURL(file) != nil,
                     let v = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                 else { return false }
                 return v.isRegularFile == true && v.isSymbolicLink != true
+            }
+
+            // Opening a generated TIFF must reopen its source and recipe.
+            // Leave unrelated TIFFs alone, even those with a .koma.tif suffix.
+            let paths = Set(candidates.map(\.path))
+            var selected = url
+            let urls = candidates.filter { file in
+                guard file.lastPathComponent.hasSuffix(".koma.tif") else { return true }
+                let source = file.deletingPathExtension().deletingPathExtension()
+                guard paths.contains(source.path), PhotoFormat.forURL(source)?.isCompanion == true,
+                      Archive.mayHaveEdit(source) else { return true }
+                if file.lastPathComponent == url.lastPathComponent { selected = source }
+                return false
             }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             guard !urls.isEmpty else {
-                flash("No JPEGs here. Open a folder of photos.")
+                flash("No supported photos in this folder.")
                 return
             }
-            guard directory || urls.contains(where: { $0.path == url.path }) else {
-                flash("Choose a JPEG or a folder of photos.")
+            guard directory || urls.contains(where: { $0.lastPathComponent == selected.lastPathComponent }) else {
+                flash("Choose a supported photo or a folder of photos.")
                 return
             }
             guard canLeave() else { return }
@@ -349,7 +380,7 @@ final class Editor: NSView, NSWindowDelegate {
             files = urls
             first = 0
             window?.title = "Koma — " + root.lastPathComponent
-            select(urls.firstIndex(where: { $0.path == url.path }) ?? 0)
+            select(urls.firstIndex(where: { $0.lastPathComponent == selected.lastPathComponent }) ?? 0)
         } catch { show(error) }
     }
 
@@ -395,7 +426,7 @@ final class Editor: NSView, NSWindowDelegate {
             loadPreview(url)
         }
         // Give the very first frame the decoder to itself. Once the shoot
-        // is open, overlap the selected JPEG with the next one.
+        // is open, overlap the selected photo with the next one.
         if !drafts.isEmpty { prefetchNeighbors() }
     }
 
@@ -436,7 +467,7 @@ final class Editor: NSView, NSWindowDelegate {
                     return (doc, image, stamp)
                 }
 
-                // A visited draft can outlive the JPEG it was opened from. Verify
+                // A visited draft can outlive the photo it was opened from. Verify
                 // that the current source still matches its digest before decoding.
                 let source = record.source
                 guard let sourceStamp = source == url ? stamp : PreviewStamp(source) else {
@@ -513,12 +544,12 @@ final class Editor: NSView, NSWindowDelegate {
         guard !pending.contains(url), !failed.contains(url) else { return nil }
         pending.insert(url)
         let shoot = shootID
-        let source = edit == nil ? url : (doc?.record.source ?? url)
         let size = doc.map { CGSize(width: $0.info.width, height: $0.info.height) } ?? .zero
         let known = doc?.record
         strip.addOperation { [weak self] in
-            let thumb = try? AgentImages.thumbnail(source, size: size, edit: edit, limit: 240)
             let record = known ?? (Archive.mayHaveEdit(url) ? try? Archive.open(url) : nil)
+            let source = edit == nil ? record?.thumbnailURL : record?.source
+            let thumb = try? AgentImages.thumbnail(source ?? url, size: size, edit: edit, limit: 240)
             DispatchQueue.main.async {
                 guard let self, self.shootID == shoot else { return }
                 self.pending.remove(url)
@@ -594,8 +625,10 @@ final class Editor: NSView, NSWindowDelegate {
         let revert = restore || doc.revision.edit == original.edit
         if revert && agentReply == nil
             && !confirm(
-                "Restore camera original?",
-                "Replace the visible JPEG with the exact original. The archived original will stay in place.",
+                "Restore original?",
+                doc.format.isCompanion
+                    ? "Move \(doc.record.outputURL.lastPathComponent) into the hidden archive. Your original stays in place."
+                    : "Replace the visible photo with the exact original. The archived original will stay in place.",
                 "Restore")
         {
             return
@@ -627,12 +660,14 @@ final class Editor: NSView, NSWindowDelegate {
                 case .success(let updated):
                     self.acceptSave(updated, for: doc)
                     self.updateTone()
-                    self.flash(
-                        revert
-                            ? "Camera original restored"
-                            : updated.lossless
-                                ? "Saved losslessly  ·  Original kept"
-                                : "Saved JPEG at quality 98  ·  Original kept")
+                    if revert {
+                        self.flash(doc.format.isCompanion ? "TIFF archived  ·  Original kept" : "Original restored")
+                    } else if doc.format.isCompanion {
+                        self.flash("Saved \(updated.outputURL.lastPathComponent)  ·  Original kept")
+                    } else {
+                        let method = updated.lossless ? "losslessly" : doc.format.outputLabel
+                        self.flash("Saved \(method)  ·  Original kept")
+                    }
                     if advance { self.select(self.index + 1) }
                     agentReply?(nil)
                 case .failure(let error):

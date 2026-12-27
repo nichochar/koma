@@ -1,0 +1,127 @@
+namespace iris
+
+// Planning and scheduling have no filesystem capabilities. The host keeps
+// the native document objects in the order accepted by save_candidate.
+@repr(C) @derive(Copy)
+pub struct SaveCounts {
+    edits: u64
+    companions: u64
+    restores: u64
+}
+
+// Reject invalid drafts before the confirmation dialog. A clean document
+// never enters the queue. A reset requires separate, individual approval.
+// 0 = reject, 1 = skip, 2 = include.
+@export("iris_save_candidate")
+pub fn save_candidate(mut counts: SaveCounts, r: Recipe, dirty: bool, companion: bool) -> i32 {
+    if !dirty { return 1 }
+    if !valid(r) { return 0 }
+    if save_plan(r, 0.0, 0.0) == 0 {
+        counts.restores += 1
+        return 1
+    }
+    counts.edits += 1
+    if companion { counts.companions += 1 }
+    2
+}
+
+priv const HALTED: i32 = 0
+priv const QUEUED: i32 = 1
+priv const WRITING: i32 = 2
+priv const COMPLETE: i32 = 3
+
+@repr(C) @derive(Copy)
+pub struct SaveQueue {
+    total: u64
+    done: u64
+    lossless: u64
+    phase: i32
+}
+
+@export("iris_save_begin")
+pub fn save_begin(total: u64, busy: bool) -> SaveQueue {
+    SaveQueue {
+        total: total, done: 0, lossless: 0,
+        phase: if busy || total == 0 { HALTED } else { QUEUED }
+    }
+}
+
+// Revalidate the exact draft before spending memory on a full-size render.
+// One outstanding item at a time keeps peak memory independent of shoot size.
+@export("iris_save_claim")
+pub fn save_claim(mut queue: SaveQueue, index: u64, same: bool, approved: u64,
+                  generation: u64, dirty: bool, r: Recipe) -> bool {
+    if queue.phase != QUEUED || index != queue.done || index >= queue.total { return false }
+    if !same || approved != generation || !dirty || !valid(r) || save_plan(r, 0.0, 0.0) == 0 {
+        queue.phase = HALTED
+        return false
+    }
+    queue.phase = WRITING
+    true
+}
+
+// A callback can acknowledge only its own outstanding write. Leave the
+// cursor on the first failure so the next pass can retry pending drafts.
+@export("iris_save_ack")
+pub fn save_ack(mut queue: SaveQueue, index: u64, success: bool, lossless: bool) -> bool {
+    if queue.phase != WRITING || index != queue.done || index >= queue.total { return false }
+    if !success {
+        queue.phase = HALTED
+        return true
+    }
+    queue.done += 1
+    if lossless { queue.lossless += 1 }
+    queue.phase = if queue.done == queue.total { COMPLETE } else { QUEUED }
+    true
+}
+
+priv fn save_example() -> Recipe {
+    Recipe { iw: 300.0, ih: 200.0, x: 0.0, y: 0.0, w: 200.0, h: 200.0,
+        angle: 0.0, exposure: 0.0, contrast: 0.0, highlights: 0.0, shadows: 0.0, warmth: 0.0,
+        saturation: 0.0, lock: 0, flip: 0 }
+}
+
+test "Save All counts edits, skips restores and rejects invalid drafts" {
+    let counts = SaveCounts { edits: 0, companions: 0, restores: 0 }
+    let r = save_example()
+    assert save_candidate(mut counts, r, false, false) == 1
+    assert save_candidate(mut counts, r, true, false) == 2
+    assert save_candidate(mut counts, r, true, true) == 2
+    r.w = r.iw
+    assert save_candidate(mut counts, r, true, true) == 1
+    r.x = 30.0
+    assert save_candidate(mut counts, r, true, false) == 0
+    assert counts.edits == 2 && counts.companions == 1 && counts.restores == 1
+}
+
+test "Save All enforces order and rejects duplicate completions" {
+    let r = save_example()
+    let q = save_begin(2, false)
+    assert save_begin(2, true).phase == HALTED
+    assert save_begin(0, false).phase == HALTED
+    assert !save_ack(mut q, 0, true, true)
+    assert !save_claim(mut q, 1, true, 1, 1, true, r)
+    assert save_claim(mut q, 0, true, 1, 1, true, r)
+    assert !save_claim(mut q, 0, true, 1, 1, true, r)
+    assert !save_ack(mut q, 1, true, true)
+    assert save_ack(mut q, 0, true, true)
+    assert !save_ack(mut q, 0, true, true)
+    assert q.done == 1 && q.phase == QUEUED && q.lossless == 1
+    assert save_claim(mut q, 1, true, 3, 3, true, r)
+    assert save_ack(mut q, 1, true, false)
+    assert q.done == 2 && q.phase == COMPLETE && q.lossless == 1
+}
+
+test "Save All stops on a stale draft or disk failure" {
+    let r = save_example()
+    let stale = save_begin(1, false)
+    assert !save_claim(mut stale, 0, true, 3, 4, true, r)
+    assert stale.phase == HALTED && stale.done == 0
+    let q = save_begin(3, false)
+    assert save_claim(mut q, 0, true, 1, 1, true, r)
+    assert save_ack(mut q, 0, true, false)
+    assert save_claim(mut q, 1, true, 2, 2, true, r)
+    assert save_ack(mut q, 1, false, true)
+    assert q.phase == HALTED && q.done == 1 && q.lossless == 0
+    assert !save_claim(mut q, 2, true, 1, 1, true, r)
+}

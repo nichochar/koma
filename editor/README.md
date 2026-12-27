@@ -1,7 +1,7 @@
 # Koma
 
-Koma edits JPEGs directly in a shoot folder on an Apple Silicon Mac. Open
-a folder with ⌘O, drop a folder on the window, or use Finder's **Open With** on a single JPEG. Opening a JPEG also
+Koma edits photos directly in a shoot folder on an Apple Silicon Mac. Open
+a folder with ⌘O, drop a folder on the window, or use Finder's **Open With** on a single photo. Opening a photo also
 loads its neighbors. Koma lists the selected folder one level deep.
 
 ## Pick an accent
@@ -82,6 +82,14 @@ Drag the resulting crop yourself or press **⌘Z** to undo the agent's edit.
 The [agent guide](Automation.md) covers the Mac connection, privacy,
 commands and examples.
 
+## Formats and companion files
+
+Koma uses the [decoders](https://developer.apple.com/documentation/imageio/cgimagesourcecopytypeidentifiers%28%29) and [encoders](https://developer.apple.com/documentation/imageio/cgimagedestinationcopytypeidentifiers%28%29) available on the current Mac. File extensions narrow the folder listing. Koma also checks the actual container. Support for a RAW extension does not guarantee that macOS recognizes every camera model.
+
+- **In place** — JPEG, PNG, TIFF, HEIC/HEIF, AVIF, BMP and JP2. HEIF output uses HEIC. The original is archived. Koma checks the rendered file before replacing the visible one. For a transparent PNG or a 16-bit TIFF, the save checks transparency and depth.
+- **TIFF companion** — WebP, JPEG XL and supported camera RAW files, including RAF, DNG, CR2, CR3, ARW and NEF. Koma uses the system interpretation of the source and writes a rendered TIFF beside it. Reopen the source or its managed TIFF to resume. For `Coast.RAF` the TIFF is `Coast.RAF.koma.tif`. A conflicting file blocks the save. Restore moves the verified TIFF into the hidden archive and leaves the source untouched.
+- **Limits** — Single stills only. Edits render one image. Don't rely on layers, depth maps, gain maps or other auxiliary data surviving in a rendered file. Keep originals and make a separate backup. Specialized RAW development controls such as demosaicing are outside Koma's toolset.
+
 ## What Save does
 
 For `DSCF0001.JPG`, Koma retains the exact camera bytes in
@@ -104,8 +112,7 @@ archived original retains all embedded data. Filesystem tags and extended
 attributes do not travel with a replacement. The preview is downsampled to
 a maximum of 2560 pixels on its long edge. Save uses the full source.
 
-Work on the Mac's local APFS volume. Saves need directory locks, hard links
-and atomic file swaps. If an outside application changes a photo or the saved
+Work on the Mac's local APFS volume. Saves need directory locks and atomic file swaps. If an outside application changes a photo or the saved
 settings no longer match, Koma stops. Keep both versions and inspect them
 before retrying. For manual recovery, reveal hidden files with **⇧⌘.** in
 Finder and copy the original elsewhere before doing anything else.
@@ -132,8 +139,7 @@ does not install a global compiler. The built app runs without a compiler
 or network. Blood is pre-alpha, so keep the compiler and source version
 together when upgrading.
 
-Blood owns the crop solver, orientation, horizon and gesture math, adjustment
-values, frame projection, interface layout, hit testing and RGB histogram.
+Blood owns the crop solver, gesture and control logic, layout, format selection, JPEG marker processing, save plans, RGB histogram, CLI and MCP server.
 The Swift host draws that layout in AppKit, runs ImageIO and Core Image,
 and coordinates filesystem operations using CryptoKit and Darwin. The
 generated C header in `.local/build` is the interface between the two.
@@ -141,7 +147,7 @@ generated C header in `.local/build` is the interface between the two.
 Run `editor/build.sh test` in a logged-in Mac session with graphics access.
 It builds the app and exercises native Blood tests, temporary archive and
 imaging fixtures, then an AppKit window with generated 7728 × 5152 JPEGs.
-It also tests the local socket and image output, then runs MCP and CLI
+It also tests the file formats, local socket and image output, then runs MCP and CLI
 requests against an isolated editor with a temporary shoot.
 The tests generate their own photos.
 

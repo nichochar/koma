@@ -8,17 +8,31 @@
     <key>CFBundleIdentifier</key><string>com.nichochar.koma</string>
     <key>CFBundleIconFile</key><string>Koma</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>4</string>
-    <key>CFBundleShortVersionString</key><string>1.3</string>
+    <key>CFBundleVersion</key><string>5</string>
+    <key>CFBundleShortVersionString</key><string>1.4.0</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
-            <key>CFBundleTypeName</key><string>JPEG photo or shoot</string>
+            <key>CFBundleTypeName</key><string>Photo or shoot</string>
             <key>CFBundleTypeRole</key><string>Editor</string>
             <key>LSHandlerRank</key><string>Alternate</string>
-            <key>LSItemContentTypes</key><array><string>public.jpeg</string><string>public.folder</string></array>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.jpeg</string>
+                <string>public.png</string>
+                <string>public.tiff</string>
+                <string>public.heic</string>
+                <string>public.heif</string>
+                <string>public.avif</string>
+                <string>public.jpeg-2000</string>
+                <string>com.microsoft.bmp</string>
+                <string>org.webmproject.webp</string>
+                <string>public.jpeg-xl</string>
+                <string>public.camera-raw-image</string>
+                <string>public.folder</string>
+            </array>
         </dict>
     </array>
 </dict>

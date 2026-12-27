@@ -1,0 +1,122 @@
+namespace iris
+
+// Archive operations use the same state machine for manual saves, Save All
+// and agent requests. The host owns locked file descriptors and digests.
+// A zero return from a refused FFI call must never authorize a write.
+@repr(C)
+@derive(Copy)
+pub struct ArchivePlan {
+    ready: bool
+    from_archive: bool
+    keep_original: bool
+    check_original: bool
+    create_companion: bool
+}
+
+@export("iris_archive_plan")
+pub fn archive_plan(companion: bool, paired: bool) -> ArchivePlan {
+    ArchivePlan {
+        ready: true,
+        from_archive: !companion && paired,
+        keep_original: !companion && !paired,
+        check_original: !companion,
+        create_companion: companion && !paired,
+    }
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ArchivePublish {
+    ready: bool
+    store_recipe: bool
+    swap_visible: bool
+}
+
+@export("iris_archive_publish")
+pub fn archive_publish(plan: ArchivePlan, same_original: bool, same_visible: bool) -> ArchivePublish {
+    ArchivePublish {
+        ready: plan.ready,
+        store_recipe: !plan.check_original || !same_original,
+        swap_visible: !plan.create_companion && !same_visible,
+    }
+}
+
+// The paired file is either the untouched archive or an edited companion.
+// 1 = untouched source, 2 = restored archive, 3 = require a matching recipe.
+@export("iris_archive_open")
+pub fn archive_open(companion: bool, paired: bool, versions: bool, identical: bool) -> i32 {
+    if !paired {
+        // Retired companions leave their old versions in place. In-place
+        // recipes without the original mean the archive has been damaged.
+        if versions && !companion { return 0 }
+        return 1
+    }
+    if !companion && identical { return 2 }
+    if !versions { return 0 }
+    3
+}
+
+// 1 = nothing to change, 2 = swap a copy of the original into place,
+// 3 = move only the managed companion into the hidden recovery folder.
+@export("iris_archive_restore")
+pub fn archive_restore(companion: bool, paired: bool, edited: bool, identical: bool) -> i32 {
+    if !edited { return 1 }
+    if !paired { return 0 }
+    if companion { return 3 }
+    if identical { return 0 }
+    2
+}
+
+@export("iris_archive_metadata")
+pub fn archive_metadata(current: u64, incoming: u64) -> bool {
+    current <= 65536 && incoming <= 65536 - current
+}
+
+@export("iris_archive_render")
+pub fn archive_render(matches_type: bool, frames: i64, complete: bool, has_properties: bool) -> bool {
+    matches_type && frames == 1 && complete && has_properties
+}
+
+test "in-place save archives exactly once and reopens by content" {
+    let first = archive_plan(false, false)
+    assert first.ready && !first.from_archive && first.keep_original && first.check_original
+    let publish = archive_publish(first, false, false)
+    assert publish.store_recipe && !first.create_companion && publish.swap_visible
+    let repeat_save = archive_plan(false, true)
+    assert repeat_save.from_archive && !repeat_save.keep_original
+    assert !archive_publish(repeat_save, false, true).swap_visible
+    let original = archive_publish(repeat_save, true, false)
+    assert !original.store_recipe && original.swap_visible
+    assert archive_open(false, false, true, false) == 0
+    assert archive_open(false, true, false, false) == 0
+    assert archive_open(false, true, false, true) == 2
+    assert archive_open(false, true, true, false) == 3
+    assert archive_restore(false, true, true, false) == 2
+    assert archive_restore(false, false, true, false) == 0
+}
+
+test "companions never archive or replace the selected source" {
+    for paired in [false, true] {
+        for same in [false, true] {
+            let plan = archive_plan(true, paired)
+            let publish = archive_publish(plan, same, same)
+            assert !plan.from_archive && !plan.keep_original && !plan.check_original
+            assert publish.store_recipe && plan.create_companion == !paired
+            assert publish.swap_visible == (paired && !same)
+        }
+    }
+    assert archive_open(true, true, false, false) == 0
+    assert archive_open(true, false, true, false) == 1
+    assert archive_restore(true, true, true, false) == 3
+    assert archive_restore(true, false, false, false) == 1
+}
+
+test "size limits and render validation reject ambiguous files" {
+    assert archive_metadata(65535, 1) && archive_metadata(65536, 0)
+    assert !archive_metadata(65537, 0) && !archive_metadata(65536, 1)
+    assert archive_render(true, 1, true, true)
+    assert !archive_render(false, 1, true, true)
+    assert !archive_render(true, 2, true, true)
+    assert !archive_render(true, 1, false, true)
+    assert !archive_render(true, 1, true, false)
+}

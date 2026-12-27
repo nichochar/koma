@@ -42,6 +42,7 @@ final class ReviewGrid: NSView {
         tiles = ReviewTiles(editor: editor, size: photoArea.size)
         super.init(frame: CGRect(origin: .zero, size: size))
         filter.frame = CGRect(x: (width - 246) / 2, y: 17, width: 246, height: 32)
+        filter.font = uiFont(.control)
         filter.selectedSegment = 0
         filter.target = self
         filter.action = #selector(filterChanged)
@@ -51,6 +52,7 @@ final class ReviewGrid: NSView {
         filter.selectedSegmentBezelColor = Palette.current.active
         addSubview(filter)
         let close = NSButton(title: "Done", target: self, action: #selector(dismiss))
+        close.font = uiFont(.control)
         close.bezelStyle = .rounded
         close.frame = CGRect(x: width - 102, y: 17, width: 86, height: 32)
         close.keyEquivalent = "\u{1b}"
@@ -121,10 +123,10 @@ final class ReviewGrid: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         box(bounds, canvas)
-        label("Review", CGRect(x: 24, y: 0, width: 180, height: 63), 19, ink, .semibold)
+        textLabel("Review", CGRect(x: 24, y: 0, width: 180, height: 63), .brand, ink)
         box(CGRect(x: 0, y: 63, width: bounds.width, height: 1), rule)
-        label("Click to compare     ·     Arrow keys to browse     ·     Return to open     ·     Esc to close",
-              CGRect(x: 0, y: bounds.height - 33, width: bounds.width, height: 33), 12, muted, .medium, .center)
+        textLabel("Click to compare     ·     Arrow keys to browse     ·     Return to open     ·     Esc to close",
+              CGRect(x: 0, y: bounds.height - 33, width: bounds.width, height: 33), .caption, muted, .center)
     }
 }
 
@@ -139,8 +141,8 @@ final class ReviewTiles: NSView {
     private var order = [Int]()
     private var cursor = 0
     private let viewport: CGSize
-    let columns: Int
-    private let step: CGSize
+    private var layoutGrid: iris_ReviewGrid
+    var columns: Int { Int(layoutGrid.columns) }
     override var isFlipped: Bool { true }
     var selectedIndex: Int? { order.indices.contains(cursor) ? order[cursor] : nil }
 
@@ -151,9 +153,7 @@ final class ReviewTiles: NSView {
             editor.drafts[url]?.review.map { (i, $0) }
         })
         viewport = size
-        columns = max(2, Int((size.width - 28) / 265))
-        let width = floor((size.width - 28) / CGFloat(columns))
-        step = CGSize(width: width, height: floor((width - 24) * 0.72) + 52)
+        layoutGrid = iris_review_grid(size.width, size.height, Int32(files.count))
         super.init(frame: CGRect(origin: .zero, size: size))
         queue.maxConcurrentOperationCount = 3
         queue.qualityOfService = .userInitiated
@@ -165,15 +165,14 @@ final class ReviewTiles: NSView {
     func rebuild(picksOnly: Bool, preserving index: Int?) {
         order = files.indices.filter { !picksOnly || notes[$0]?.pick == true }
         cursor = order.firstIndex(of: index ?? -1) ?? 0
-        let rows = (order.count + columns - 1) / columns
-        setFrameSize(CGSize(width: viewport.width, height: max(viewport.height, CGFloat(rows) * step.height + 24)))
+        layoutGrid = iris_review_grid(viewport.width, viewport.height, Int32(order.count))
+        setFrameSize(CGSize(width: viewport.width, height: layoutGrid.height))
         if !order.isEmpty { scrollToVisible(rect(cursor).insetBy(dx: -6, dy: -6)) }
         needsDisplay = true
     }
 
     private func rect(_ n: Int) -> CGRect {
-        CGRect(x: 20 + CGFloat(n % columns) * step.width, y: 17 + CGFloat(n / columns) * step.height,
-               width: step.width - 12, height: step.height - 12)
+        iris_review_tile(&layoutGrid, Int32(n)).rect
     }
 
     func move(_ delta: Int) {
@@ -189,7 +188,8 @@ final class ReviewTiles: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if let n = order.indices.first(where: { rect($0).contains(point) }) {
+        let n = Int(iris_review_hit(&layoutGrid, point.x, point.y))
+        if order.indices.contains(n) {
             cursor = n
             choose()
         }
@@ -201,9 +201,12 @@ final class ReviewTiles: NSView {
         let doc = drafts[url]
         let edit = doc?.dirty == true ? doc?.revision.edit : nil
         let size = doc.map { CGSize(width: $0.info.width, height: $0.info.height) } ?? .zero
-        let source = edit != nil ? doc?.record.source ?? url : url
+        let known = doc?.record
         queue.addOperation { [weak self] in
-            let image = try? AgentImages.thumbnail(source, size: size, edit: edit, limit: 600)
+            let hasCompanion = PhotoFormat.forURL(url)?.isCompanion == true
+            let record = known ?? (hasCompanion && Archive.mayHaveEdit(url) ? try? Archive.open(url) : nil)
+            let source = edit == nil ? record?.thumbnailURL : record?.source
+            let image = try? AgentImages.thumbnail(source ?? url, size: size, edit: edit, limit: 600)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.pending.remove(index)
@@ -219,8 +222,8 @@ final class ReviewTiles: NSView {
         box(dirtyRect, canvas)
         let rectToDraw = visibleRect.intersection(dirtyRect)
         guard !rectToDraw.isEmpty else { return }
-        let start = max(0, Int((rectToDraw.minY - 17) / step.height)) * columns
-        let end = min(order.count, (Int(rectToDraw.maxY / step.height) + 1) * columns)
+        let start = Int(iris_review_row(&layoutGrid, rectToDraw.minY, false))
+        let end = Int(iris_review_row(&layoutGrid, rectToDraw.maxY, true))
         guard start < end else { return }
         for n in start..<end {
             let i = order[n]
@@ -228,7 +231,8 @@ final class ReviewTiles: NSView {
             guard r.intersects(rectToDraw) else { continue }
             let url = files[i]
             let accent = Palette.current.accent
-            box(r, body, 7, edge: cursor == n ? accent : nil, width: 1.5)
+            box(r, body, 6)
+            surface(r, .thumbnail, selected: cursor == n)
             let frame = CGRect(x: r.minX + 6, y: r.minY + 6, width: r.width - 12, height: r.height - 40)
             box(frame, color(0x0d0e10), 3)
             if let image = cache.object(forKey: NSNumber(value: i)) {
@@ -237,10 +241,10 @@ final class ReviewTiles: NSView {
                 let h = CGFloat(image.height) * scale
                 drawImage(image, in: CGRect(x: frame.midX - w/2, y: frame.midY - h/2, width: w, height: h))
             } else if unavailable.contains(i) {
-                label("Unavailable", frame, 12, muted, .medium, .center)
+                textLabel("Unavailable", frame, .caption, muted, .center)
             } else { fetch(i) }
             let caption = CGRect(x: frame.minX + 6, y: frame.maxY, width: frame.width - 38, height: 34)
-            label("\(i + 1)    \(url.lastPathComponent)", caption, 12, cursor == n ? ink : muted, .medium, .left, mono: true)
+            textLabel("\(i + 1)    \(url.lastPathComponent)", caption, .caption, cursor == n ? ink : muted, .left, mono: true)
             if notes[i]?.pick == true { symbol("star.fill", CGPoint(x: r.maxX - 19, y: caption.midY), 11, accent) }
             if drafts[url]?.dirty == true {
                 box(CGRect(x: r.maxX - 18, y: r.minY + 11, width: 7, height: 7), accent, 3.5)

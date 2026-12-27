@@ -33,6 +33,12 @@ struct AgentHarness {
             CGImageDestinationAddImage(file, bitmap.makeImage()!, nil)
             precondition(CGImageDestinationFinalize(file))
         }
+        if CommandLine.arguments.contains("--mixed") {
+            let url = shoot.appendingPathComponent("Frame 04.png")
+            let file = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+            CGImageDestinationAddImage(file, bitmap.makeImage()!, nil)
+            precondition(CGImageDestinationFinalize(file))
+        }
         let editor = Editor(frame: NSRect(x: 0, y: 0, width: 1140, height: 760))
         let window = editor.makeWindow()
         editor.open(shoot)

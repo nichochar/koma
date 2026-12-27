@@ -1,0 +1,296 @@
+namespace iris
+
+// Offsets borrow the caller's bytes. A zero scan offset means no complete
+// marker chain. Never interpret entropy-coded data as another metadata marker.
+@repr(C) @derive(Copy)
+pub struct JPEGInfo {
+    scan: u64
+    exif: u64
+    exif_end: u64
+    width: u64
+    height: u64
+    tile_w: u64
+    tile_h: u64
+    retain: bool
+}
+
+priv fn no_header() -> JPEGInfo {
+    JPEGInfo { scan: 0, exif: 0, exif_end: 0, width: 0, height: 0, tile_w: 0, tile_h: 0, retain: false }
+}
+
+@derive(Copy)
+priv struct Marker {
+    id: u8
+    payload: u64
+    end: u64
+}
+
+priv fn marker_at(d: [u8], start: u64) -> Marker {
+    let bad = Marker { id: 0, payload: 0, end: 0 }
+    if start >= d.len() || d[start] != 0xff { return bad }
+    let at = loop (i: u64 = start + 1) {
+        if i >= d.len() || d[i] != 0xff { break i }
+        continue(i + 1)
+    }
+    if at >= d.len() { return bad }
+    let id = d[at]
+    if id == 0xda { return Marker { id, payload: at + 1, end: at + 1 } }
+    if id == 0 || (id >= 0xd0 && id <= 0xd9) || d.len() - at < 3 { return bad }
+    let size = std.bytes.load_u16_be(d, at + 1).to_u64()
+    if size < 2 || size > d.len() - at - 1 { return bad }
+    Marker { id, payload: at + 3, end: at + 1 + size }
+}
+
+priv fn read_frame(mut info: JPEGInfo, data: [u8]) -> bool {
+    if data.len() < 6 { return false }
+    let n = data[5].to_u64()
+    if n == 0 || data.len() < 6 + 3 * n { return false }
+    info.height = std.bytes.load_u16_be(data, 1).to_u64()
+    info.width = std.bytes.load_u16_be(data, 3).to_u64()
+    if info.width == 0 || info.height == 0 { return false }
+    // libjpeg treats grayscale as 8 × 8 even if a larger sampling factor is declared.
+    info.tile_w = 8
+    info.tile_h = 8
+    if n > 1 {
+        for i in 0..n {
+            let sampling = data[7 + i * 3].to_u64()
+            info.tile_w = std.num.max(info.tile_w, (sampling >> 4) * 8)
+            info.tile_h = std.num.max(info.tile_h, (sampling & 15) * 8)
+        }
+    }
+    true
+}
+
+priv fn is_exif(m: Marker, d: [u8]) -> bool {
+    m.id == 0xe1 && std.bytes.starts_with(d[m.payload..m.end], b"Exif\x00\x00")
+}
+
+@export("iris_jpeg_header")
+pub fn jpeg_header(data: [u8]) -> JPEGInfo {
+    let info = no_header()
+    if !std.bytes.starts_with(data, b"\xff\xd8") { return info }
+    info.retain = true
+    loop (at: u64 = 2) {
+        let m = marker_at(data, at)
+        if m.end == 0 { return no_header() }
+        if m.id == 0xda {
+            info.scan = at
+            break
+        }
+        let bytes = data[m.payload..m.end]
+        if m.id >= 0xc0 && m.id <= 0xcf && m.id != 0xc4 && m.id != 0xc8 && m.id != 0xcc {
+            if !read_frame(mut info, bytes) { return no_header() }
+        } else if m.id == 0xe1 {
+            if info.exif == 0 && is_exif(m, data) {
+                info.exif = m.payload - 4
+                info.exif_end = m.end
+            }
+            if info.retain && std.bytes.starts_with(bytes, b"http://ns.adobe.com/") &&
+               std.bytes.find(bytes, 0, bytes.len(), b"Thumbnails") < bytes.len() {
+                info.retain = false
+            }
+        } else if m.id == 0xe2 && std.bytes.starts_with(bytes, b"MPF\x00") {
+            info.retain = false
+        }
+        continue(m.end)
+    }
+    info
+}
+
+test "JPEG markers stop at SOS and validate lengths and sampling factors" {
+    let data = b"\xff\xd8\xff\xff\xc2\x00\x11\x08\x00\x30\x00\x40\x03\x01\x21\x00\x02\x11\x01\x03\x11\x01\xff\xda\xff\xe2\x00\x06MPF\x00"
+    let info = jpeg_header(data)
+    assert info.width == 64 && info.height == 48 && info.scan == 22
+    assert info.tile_w == 16 && info.tile_h == 8 && info.retain
+    for i in 0..24 { assert jpeg_header(data[..i]).scan == 0 }
+    let gray = jpeg_header(b"\xff\xd8\xff\xc0\x00\x0b\x08\x00\x30\x00\x40\x01\x01\x22\x00\xff\xda")
+    assert gray.tile_w == 8 && gray.tile_h == 8
+    assert !jpeg_header(b"\xff\xd8\xff\xe2\x00\x06MPF\x00\xff\xda").retain
+    assert !jpeg_header(b"\xff\xd8\xff\xe1\x00\x20http://ns.adobe.com/Thumbnails\xff\xda").retain
+    assert jpeg_header(b"\xff\xd8\xff\xe1\x00\x01\xff\xda").scan == 0
+}
+
+// TIFF offsets are relative to the embedded TIFF base, never the outer JPEG.
+// Validate a directory in full before reading or editing any of its entries.
+priv fn tiff16(d: [u8], at: u64, little: bool) -> u64 {
+    if little { std.bytes.load_u16_le(d, at).to_u64() } else { std.bytes.load_u16_be(d, at).to_u64() }
+}
+
+priv fn tiff32(d: [u8], at: u64, little: bool) -> u64 {
+    if little { std.bytes.load_u32_le(d, at).to_u64() } else { std.bytes.load_u32_be(d, at).to_u64() }
+}
+
+priv fn directory_end(d: [u8], offset: u64, little: bool) -> u64 {
+    if offset < 8 || offset + 2 > d.len() { return 0 }
+    let end = offset + 2 + tiff16(d, offset, little) * 12
+    if end + 4 <= d.len() { end } else { 0 }
+}
+
+// Patch SHORT or LONG scalars without relocating proprietary MakerNote offsets.
+priv fn set_scalar(mut d: [u8], at: u64, little: bool, value: u64) {
+    if tiff32(d, at + 4, little) != 1 { return }
+    let kind = tiff16(d, at + 2, little)
+    if kind == 3 {
+        if little { std.bytes.store_u16_le_slice(mut d, at + 8, value.to_u16()) }
+        else { std.bytes.store_u16_be_slice(mut d, at + 8, value.to_u16()) }
+    } else if kind == 4 {
+        if little { std.bytes.store_u32_le_slice(mut d, at + 8, value.to_u32()) }
+        else { std.bytes.store_u32_be_slice(mut d, at + 8, value.to_u32()) }
+    }
+}
+
+priv fn patch_tiff(mut d: [u8], width: u64, height: u64) -> bool {
+    if d.len() < 8 { return false }
+    let little = d[0] == 0x49
+    if (!little && d[0] != 0x4d) || d[1] != d[0] || tiff16(d, 2, little) != 42 { return false }
+    let first = tiff32(d, 4, little)
+    let end = directory_end(d, first, little)
+    if end == 0 { return false }
+    let exif: u64 = 0
+    for i in 0..(end - first - 2) / 12 {
+        let entry = first + 2 + i * 12
+        let tag = tiff16(d, entry, little)
+        if tag == 0x100 { set_scalar(mut d, entry, little, width) }
+        else if tag == 0x101 { set_scalar(mut d, entry, little, height) }
+        else if tag == 0x112 { set_scalar(mut d, entry, little, 1) }
+        else if tag == 0x8769 {
+            exif = tiff32(d, entry + 8, little)
+            if exif == 0 { return false }
+        }
+    }
+    if exif > 0 {
+        let limit = directory_end(d, exif, little)
+        if limit == 0 { return false }
+        for i in 0..(limit - exif - 2) / 12 {
+            let entry = exif + 2 + i * 12
+            let tag = tiff16(d, entry, little)
+            if tag == 0xa002 { set_scalar(mut d, entry, little, width) }
+            else if tag == 0xa003 { set_scalar(mut d, entry, little, height) }
+        }
+    }
+    let thumb = tiff32(d, end, little)
+    if thumb != 0 {
+        let limit = directory_end(d, thumb, little)
+        if limit == 0 { return false }
+        let start: u64 = 0
+        let size: u64 = 0
+        for i in 0..(limit - thumb - 2) / 12 {
+            let entry = thumb + 2 + i * 12
+            let tag = tiff16(d, entry, little)
+            if tag == 0x201 { start = tiff32(d, entry + 8, little) }
+            else if tag == 0x202 { size = tiff32(d, entry + 8, little) }
+        }
+        if size >= 4 && start + size <= d.len() && d[start] == 255 && d[start + 1] == 216 {
+            std.slice.fill(mut d[start..start + size], 0)
+        }
+    }
+    std.bytes.store_u32_le_slice(mut d, end, 0)
+    true
+}
+
+test "TIFF edits keep unknown bytes in place and reject out of bounds directories" {
+    let le = b"II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\xee\xee\x00\x00\x00\x00"
+    assert patch_tiff(mut le, 42, 30)
+    assert le[18] == 1 && le[20] == 238
+    let be = b"MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x00\x00\x04\x00\x00\x00\x01\x00\x00\x00\x11\x00\x00\x00\x00"
+    assert patch_tiff(mut be, 513, 32)
+    assert be[20] == 2 && be[21] == 1
+    let bad = b"II\x2a\x00\xff\xff\xff\xff"
+    assert !patch_tiff(mut bad, 10, 10)
+}
+
+// APP13 carries variable-length Photoshop resource records. Preserve all
+// resources except the two thumbnail IDs. Pascal names and data are padded
+// independently to even byte lengths.
+priv fn photoshop(data: [u8], mut out: [u8]) -> u64 {
+    if data.len() < 14 || out.len() < data.len() + 4 { return 0 }
+    out[0] = 255
+    out[1] = 237
+    let used = 4 + std.slice.copy_bytes(mut out[4..18], data[..14])
+    loop (start: u64 = 14) {
+        if start == data.len() { break }
+        if start + 7 > data.len() || !std.bytes.starts_with(data[start..], b"8BIM") { return 0 }
+        let id = std.bytes.load_u16_be(data, start + 4)
+        let name = data[start + 6].to_u64() + 1
+        let at = start + 6 + name + name % 2
+        if at + 4 > data.len() { return 0 }
+        let size = std.bytes.load_u32_be(data, at).to_u64()
+        let end = at + 4 + size + size % 2
+        if end > data.len() { return 0 }
+        if id != 0x409 && id != 0x40c {
+            used += std.slice.copy_bytes(mut out[used..], data[start..end])
+        }
+        continue(end)
+    }
+    std.bytes.store_u16_be_slice(mut out, 2, (used - 2).to_u16())
+    used
+}
+
+// For a new encode, supply the camera's APP1 segment, which replaces ImageIO's
+// EXIF after leading APP0 markers. For a coefficient copy, pass the empty
+// segment and remove stale previews from all copied markers. A zero result
+// discards the entire output and lets the host use the ordinary encoder.
+@export("iris_jpeg_rewrite")
+pub fn jpeg_rewrite(data: [u8], replacement: [u8], mut out: [u8], width: u64, height: u64) -> u64 {
+    if width == 0 || height == 0 || width > 65535 || height > 65535 ||
+       !std.bytes.starts_with(data, b"\xff\xd8") || out.len() < data.len() ||
+       replacement.len() > out.len() - data.len() { return 0 }
+    let replacing = replacement.len() != 0
+    if replacing {
+        let source = marker_at(replacement, 0)
+        if source.end != replacement.len() || source.payload != 4 || !is_exif(source, replacement) { return 0 }
+    }
+    out[0] = 255
+    out[1] = 216
+    let used: u64 = 2
+    let inserted = false
+    loop (at: u64 = 2) {
+        let m = marker_at(data, at)
+        if m.end == 0 { return 0 }
+        if replacing && !inserted && m.id != 0xe0 {
+            let next = used + std.slice.copy_bytes(mut out[used..], replacement)
+            if !patch_tiff(mut out[used + 10..next], width, height) { return 0 }
+            used = next
+            inserted = true
+        }
+        if m.id == 0xda {
+            break used + std.slice.copy_bytes(mut out[used..], data[at..])
+        }
+        let bytes = data[m.payload..m.end]
+        if is_exif(m, data) {
+            if !replacing {
+                let next = used + std.slice.copy_bytes(mut out[used..], data[at..m.end])
+                let base = used + (m.payload - at) + 6
+                if !patch_tiff(mut out[base..next], width, height) { return 0 }
+                used = next
+            }
+        } else if !replacing && m.id == 0xe0 && std.bytes.starts_with(bytes, b"JFXX\x00") {
+            // Drop the complete extension thumbnail.
+        } else if !replacing && m.id == 0xe0 && bytes.len() > 14 && std.bytes.starts_with(bytes, b"JFIF\x00") {
+            used += std.slice.copy_bytes(mut out[used..], b"\xff\xe0\x00\x10")
+            used += std.slice.copy_bytes(mut out[used..], bytes[..12])
+            used += std.slice.copy_bytes(mut out[used..], b"\x00\x00")
+        } else if !replacing && m.id == 0xed && std.bytes.starts_with(bytes, b"Photoshop 3.0\x00") {
+            let amount = photoshop(bytes, mut out[used..])
+            if amount == 0 { return 0 }
+            used += amount
+        } else {
+            used += std.slice.copy_bytes(mut out[used..], data[at..m.end])
+        }
+        continue(m.end)
+    }
+}
+
+test "JPEG rewrite strips JFXX, preserves scan bytes and rejects invalid bounds" {
+    let jpg = b"\xff\xd8\xff\xe0\x00\x08JFXX\x00x\xff\xda\x11\x22\x33"
+    let out: [u8; 80] = [0; 80]
+    assert jpeg_rewrite(jpg, b"", mut out, 10, 10) == 7
+    assert std.bytes.eq(out[..7], b"\xff\xd8\xff\xda\x11\x22\x33")
+    assert jpeg_rewrite(jpg, b"", mut out[..8], 10, 10) == 0
+    assert jpeg_rewrite(jpg, b"\xff\xe1\x00\x08Exif\x00\x00", mut out, 10, 10) == 0
+    assert jpeg_rewrite(jpg, b"", mut out, 65536, 10) == 0
+    let ps = b"Photoshop 3.0\x008BIM\x04\x09\x00\x00\x00\x00\x00\x02XX8BIM\x04\x04\x00\x00\x00\x00\x00\x02YY"
+    assert photoshop(ps, mut out) == 32
+    assert std.bytes.eq(out[30..32], b"YY")
+    assert photoshop(ps[..ps.len() - 1], mut out) == 0
+}

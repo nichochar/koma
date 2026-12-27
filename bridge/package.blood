@@ -1,0 +1,5 @@
+Package {
+  name: "koma"
+  entry: "koma.main"
+  caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]
+}

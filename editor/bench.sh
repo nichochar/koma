@@ -15,6 +15,7 @@ if [[ ! -x "$bin" ]]; then
     exit 1
 fi
 mkdir -p "$out"
+if [[ -e "$src/Resources/InterVariable.ttf" ]]; then cp "$src/Resources/InterVariable.ttf" "$out/"; fi
 export XDG_CACHE_HOME="$root/.local/build"
 (
     cd "$src"

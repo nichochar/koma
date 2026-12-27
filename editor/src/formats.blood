@@ -1,0 +1,168 @@
+namespace iris
+
+// Stable codec IDs cross the ImageIO adapter boundary. Unsupported codecs map
+// to zero. The adapter probes installed decoders and writers once at startup.
+priv const JPEG: i32 = 1
+priv const PNG: i32 = 2
+priv const TIFF: i32 = 3
+priv const HEIC: i32 = 4
+priv const AVIF: i32 = 5
+priv const JP2: i32 = 6
+priv const BMP: i32 = 7
+priv const WEBP: i32 = 8
+priv const JXL: i32 = 9
+priv const RAW: i32 = 10
+
+priv struct Suffix { bytes: [u8; 4], codec: i32 }
+
+// Four bytes per suffix, space-padded. Both the picker and the hot folder
+// scan use this table, so adding an alias updates both in one place.
+priv const SUFFIXES: [Suffix; 37] = [
+    Suffix { bytes: b"jpg ", codec: JPEG },
+    Suffix { bytes: b"jpeg", codec: JPEG },
+    Suffix { bytes: b"jpe ", codec: JPEG },
+    Suffix { bytes: b"jfif", codec: JPEG },
+    Suffix { bytes: b"png ", codec: PNG },
+    Suffix { bytes: b"tif ", codec: TIFF },
+    Suffix { bytes: b"tiff", codec: TIFF },
+    Suffix { bytes: b"heic", codec: HEIC },
+    Suffix { bytes: b"heif", codec: HEIC },
+    Suffix { bytes: b"avif", codec: AVIF },
+    Suffix { bytes: b"jp2 ", codec: JP2 },
+    Suffix { bytes: b"bmp ", codec: BMP },
+    Suffix { bytes: b"webp", codec: WEBP },
+    Suffix { bytes: b"jxl ", codec: JXL },
+    Suffix { bytes: b"dng ", codec: RAW },
+    Suffix { bytes: b"cr2 ", codec: RAW },
+    Suffix { bytes: b"cr3 ", codec: RAW },
+    Suffix { bytes: b"crw ", codec: RAW },
+    Suffix { bytes: b"nef ", codec: RAW },
+    Suffix { bytes: b"nrw ", codec: RAW },
+    Suffix { bytes: b"arw ", codec: RAW },
+    Suffix { bytes: b"sr2 ", codec: RAW },
+    Suffix { bytes: b"srf ", codec: RAW },
+    Suffix { bytes: b"raf ", codec: RAW },
+    Suffix { bytes: b"orf ", codec: RAW },
+    Suffix { bytes: b"rw2 ", codec: RAW },
+    Suffix { bytes: b"raw ", codec: RAW },
+    Suffix { bytes: b"pef ", codec: RAW },
+    Suffix { bytes: b"rwl ", codec: RAW },
+    Suffix { bytes: b"3fr ", codec: RAW },
+    Suffix { bytes: b"fff ", codec: RAW },
+    Suffix { bytes: b"mos ", codec: RAW },
+    Suffix { bytes: b"dcr ", codec: RAW },
+    Suffix { bytes: b"mrw ", codec: RAW },
+    Suffix { bytes: b"erf ", codec: RAW },
+    Suffix { bytes: b"srw ", codec: RAW },
+    Suffix { bytes: b"iiq ", codec: RAW },
+]
+
+@export("iris_format_at")
+pub fn format_at(index: u64, mut bytes: [u8]) -> i32 {
+    if index >= SUFFIXES.len() || bytes.len() < 4 { return 0 }
+    for i in 0..4 { bytes[i] = SUFFIXES[index].bytes[i] }
+    SUFFIXES[index].codec
+}
+
+// Inspect only the tail of the filesystem path. Fold ASCII explicitly so
+// locale rules and Unicode lookalikes cannot change which codec gets used.
+@export("iris_format_for_path")
+pub fn format_for_path(path: [u8], supported: u64) -> i32 {
+    let n = path.len()
+    if n < 5 { return 0 }
+    let length: u64 = if path[n - 4] == 46 { 3 } else if n > 5 && path[n - 5] == 46 { 4 } else { return 0 }
+    if path[n - length - 2] == 47 { return 0 }
+    let suffix: [u8; 4] = [32; 4]
+    for i in 0..length {
+        let c = path[n - length + i]
+        if c >= 65 && c <= 90 { suffix[i] = c + 32 }
+        else if (c >= 97 && c <= 122) || (c >= 48 && c <= 57) { suffix[i] = c }
+        else { return 0 }
+    }
+    let key = std.bytes.load_u32_le(suffix, 0)
+    for i in 0..SUFFIXES.len() {
+        if std.bytes.load_u32_le(SUFFIXES[i].bytes, 0) == key {
+            if (supported >> i) & 1 != 0 { return SUFFIXES[i].codec }
+            return 0
+        }
+    }
+    0
+}
+
+@repr(C) @derive(Copy)
+pub struct CodecPlan {
+    output: i32,
+    quality: f64
+}
+
+@export("iris_codec_plan")
+pub fn codec_plan(codec: i32) -> CodecPlan {
+    if codec < JPEG || codec > RAW { return CodecPlan { output: 0, quality: 0.0 } }
+    let derivative = codec == RAW || codec == WEBP || codec == JXL
+    let lossy = codec == JPEG || codec == HEIC || codec == AVIF || codec == JP2
+    CodecPlan {
+        output: if derivative { TIFF } else { codec },
+        quality: if lossy { 0.98 } else { 0.0 }
+    }
+}
+
+// Only JPEG can take the block-aligned coefficient-copy path. All other
+// encoders render their own container even if the agent passes a grid.
+@export("iris_format_save_plan")
+pub fn format_save_plan(codec: i32, r: Recipe, mx: f64, my: f64) -> i32 {
+    if codec == JPEG { save_plan(r, mx, my) } else { save_plan(r, 0.0, 0.0) }
+}
+
+test "suffixes are case insensitive, exact and limited to installed codecs" {
+    let all: u64 = 18446744073709551615
+    assert format_for_path(b"photo.JPEG", all) == JPEG
+    assert format_for_path(b".hidden/image.HEiF", all) == HEIC
+    assert format_for_path(b"raw/original.RAF", all) == RAW
+    assert format_for_path(b"bad.jpg.png", all) == PNG
+    assert format_for_path(b"bad.jpg ", all) == 0
+    assert format_for_path(b"bad.jpg.exe", all) == 0
+    assert format_for_path(b"hidden/.jpg", all) == 0
+    assert format_for_path(b"x.cr2", 0) == 0
+    assert format_for_path(b"x", all) == 0
+    assert format_for_path(b"x.jp2", all) == JP2
+}
+
+test "codec plans never replace RAW or read-only sources" {
+    for i in 0..SUFFIXES.len() {
+        let source = SUFFIXES[i].codec
+        let target = codec_plan(source)
+        if source == RAW || source == WEBP || source == JXL {
+            assert target.output == TIFF
+        } else {
+            assert target.output == source
+        }
+    }
+    assert codec_plan(JPEG).quality == 0.98
+    assert codec_plan(TIFF).quality == 0.0
+    assert codec_plan(0).output == 0
+}
+
+// Neither a silent codec downgrade nor flattening a transparent image is a
+// successful save. RAW sample depth describes a sensor, so compare derivatives
+// against decoded RGB, up to the 16-bit TIFF working precision.
+@export("iris_output_safe")
+pub fn output_safe(codec: i32, source_depth: i32, decoded_depth: i32, output_depth: i32,
+                   source_alpha: bool, output_alpha: bool) -> bool {
+    let plan = codec_plan(codec)
+    if plan.output == 0 || source_depth < 1 || decoded_depth < 1 { return false }
+    let minimum = if plan.output != codec { std.num.min(decoded_depth, 16) } else { source_depth }
+    output_depth >= minimum && (!source_alpha || output_alpha)
+}
+
+test "format save plans reserve coefficient copies for JPEG" {
+    let r = Recipe { iw: 300.0, ih: 200.0, x: 16.0, y: 16.0, w: 224.0, h: 160.0,
+        angle: 0.0, exposure: 0.0, contrast: 0.0, highlights: 0.0, shadows: 0.0, warmth: 0.0, saturation: 0.0,
+        lock: 0, flip: 0 }
+    assert format_save_plan(JPEG, r, 16.0, 16.0) == 1
+    assert format_save_plan(PNG, r, 16.0, 16.0) == 2
+    assert format_save_plan(RAW, r, 16.0, 16.0) == 2
+    assert output_safe(RAW, 12, 16, 16, false, false)
+    assert !output_safe(HEIC, 10, 16, 8, false, false)
+    assert !output_safe(TIFF, 16, 16, 16, true, false)
+    assert !output_safe(0, 8, 8, 8, false, false)
+}

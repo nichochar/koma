@@ -1,0 +1,6 @@
+{
+  "name": "getkoma",
+  "pages_build_output_dir": "./.local/site",
+  "compatibility_date": "2026-01-01",
+  "r2_buckets": [{ "binding": "RELEASES", "bucket_name": "koma-releases" }]
+}

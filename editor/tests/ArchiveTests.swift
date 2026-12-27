@@ -13,9 +13,9 @@ struct ArchiveTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let original = try jpeg(red: 230, green: 25, blue: 80)
-        let firstRender = try jpeg(red: 30, green: 230, blue: 80)
-        let secondRender = try jpeg(red: 30, green: 80, blue: 230)
+        let original = try imageData(red: 230, green: 25, blue: 80)
+        let firstRender = try imageData(red: 30, green: 230, blue: 80)
+        let secondRender = try imageData(red: 30, green: 80, blue: 230)
         let firstEdit = Edit(crop: CGRect(x: 1, y: 1, width: 14, height: 12), angle: 0, tone: Tone())
         let secondEdit = Edit(crop: CGRect(x: 2, y: 2, width: 10, height: 10), angle: 1, tone: Tone())
 
@@ -157,7 +157,89 @@ struct ArchiveTests {
 
         try testReviewNotes(in: root, original: original, firstRender: firstRender, secondRender: secondRender,
                             firstEdit: firstEdit, secondEdit: secondEdit)
+        try testFormats(in: root, edit: firstEdit, otherEdit: secondEdit, wrongFormat: original)
         print("Archive tests passed")
+    }
+
+    private static func testFormats(in root: URL, edit: Edit, otherEdit: Edit, wrongFormat: Data) throws {
+        let shoot = try directory("Mixed Formats", in: root)
+        for (suffix, type) in [("PNG", UTType.png), ("tif", .tiff), ("bmp", .bmp)] {
+            let original = try imageData(red: 240, green: 20, blue: 10, type: type)
+            let edited = try imageData(red: 80, green: 20, blue: 120, type: type)
+            let photo = try file("frame." + suffix, data: original, in: shoot)
+            let untouched = try Archive.open(photo)
+            try expectFailure("Prevent JPEG data under another extension") {
+                _ = try Archive.save(untouched, edit: edit) { _, output, _ in
+                    try wrongFormat.write(to: output)
+                    return false
+                }
+            }
+            try check(try Data(contentsOf: photo) == original, "Wrong output format cannot replace a photo")
+            let saved = try Archive.save(untouched, edit: edit) { input, output, _ in
+                try check(input.pathExtension == suffix && output.pathExtension == suffix, "Staging suffixes")
+                try edited.write(to: output)
+                return false
+            }
+            try check(try saved.outputURL == photo && Data(contentsOf: photo) == edited, "Same format in place")
+            try check(try Archive.open(photo).edit == edit, "Reopen saved image")
+            _ = try Archive.restore(saved)
+            try check(try Data(contentsOf: photo) == original, "Exact format restore")
+        }
+
+        // A two-pixel-square, lossless WebP generated from the twelve bytes abcdefghijkl.
+        let webp = Data(base64Encoded: "UklGRjgAAABXRUJQVlA4TCwAAAAvAUAAAB9AkG0b2nbTE2Tbhrad9ATZtqFtR/38x//bbLMNyAYoU4VZRP9jBw==")!
+        let first = try imageData(red: 230, green: 60, blue: 0, type: .tiff)
+        let second = try imageData(red: 30, green: 230, blue: 0, type: .tiff)
+        let photo = try file("still.webp", data: webp, in: shoot)
+        let companion = shoot.appendingPathComponent("still.webp.koma.tif")
+        let clean = try Archive.open(photo)
+        let initial = PreviewStamp(photo)
+        try check(clean.outputURL == companion && clean.thumbnailURL == photo, "Predicted companion")
+        let saved = try Archive.save(clean, edit: edit) { input, output, _ in
+            try check(input.pathExtension == "webp" && output.pathExtension == "tif", "Companion staging")
+            try first.write(to: output)
+            return false
+        }
+        try check(try saved.source == photo && Data(contentsOf: photo) == webp, "Companion preserves its source")
+        try check(try saved.thumbnailURL == companion && Data(contentsOf: companion) == first, "Saved TIFF")
+        try check(PreviewStamp(photo) != initial && saved.sourceDigest == clean.sourceDigest, "Companion invalidates previews")
+        try check(try Archive.open(photo).edit == edit, "Reopen companion via source")
+        let note = ReviewNote(reason: "Remove the shadow.", pick: true)
+        _ = try Archive.attachReview(note, to: saved)
+        try check(try Archive.open(photo).review == note, "Companion review")
+        let revised = try Archive.save(saved, edit: otherEdit) { input, output, _ in
+            try check(try Data(contentsOf: input) == webp, "Re-edit renders from untouched source")
+            try second.write(to: output)
+            return false
+        }
+        try check(try Data(contentsOf: companion) == second && revised.edit == otherEdit, "Replace only the managed TIFF")
+        try expectFailure("Stale companion") { _ = try Archive.restore(saved) }
+        let restored = try Archive.restore(revised)
+        try check(restored.edit == nil && restored.thumbnailURL == photo, "Restore clears companion recipe")
+        try check(!FileManager.default.fileExists(atPath: companion.path), "Restore retires companion")
+        let versions = shoot.appendingPathComponent(".originals/.iris/still.webp", isDirectory: true)
+        let retired = try FileManager.default.contentsOfDirectory(at: versions, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "tif" }
+        try check(try retired.count == 1 && Data(contentsOf: retired[0]) == second, "Retired TIFF is recoverable")
+        try check(try Data(contentsOf: photo) == webp, "Restore leaves source unchanged")
+
+        let again = try Archive.save(restored, edit: edit) { _, output, _ in
+            try first.write(to: output)
+            return false
+        }
+        try wrongFormat.write(to: companion, options: .atomic)
+        try expectFailure("Externally replaced companion") { _ = try Archive.restore(again) }
+        try expectFailure("Unrelated existing companion") { _ = try Archive.open(photo) }
+        try check(try Data(contentsOf: companion) == wrongFormat, "Unrelated companion is untouched")
+        try FileManager.default.removeItem(at: companion)
+        try expectFailure("Companion collision during render") {
+            _ = try Archive.save(restored, edit: edit) { _, output, _ in
+                try first.write(to: output)
+                try FileManager.default.createSymbolicLink(at: companion, withDestinationURL: photo)
+                return false
+            }
+        }
+        try check(try Data(contentsOf: photo) == webp, "Companion symlink leaves the source unchanged")
     }
 
     private static func testReviewNotes(
@@ -272,7 +354,7 @@ struct ArchiveTests {
         return url
     }
 
-    private static func jpeg(red: UInt8, green: UInt8, blue: UInt8) throws -> Data {
+    private static func imageData(red: UInt8, green: UInt8, blue: UInt8, type: UTType = .jpeg) throws -> Data {
         let width = 16
         let height = 16
         let rgba = (0..<(width * height)).flatMap { _ in [red, green, blue, UInt8(255)] }
@@ -283,12 +365,12 @@ struct ArchiveTests {
                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: false,
                                   intent: .defaultIntent),
-              let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
-            throw FixtureError.failed("create JPEG fixture")
+              let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
+            throw FixtureError.failed("create image fixture")
         }
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else {
-            throw FixtureError.failed("write JPEG fixture")
+            throw FixtureError.failed("write image fixture")
         }
         return data as Data
     }

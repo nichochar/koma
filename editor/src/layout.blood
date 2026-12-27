@@ -25,66 +25,75 @@ pub struct Item {
     value: f64
 }
 
-priv fn emit_item(mut items: Vec<Item>, id: i32, kind: i32, x: f64, y: f64, w: f64, h: f64, value: f64) {
-    items.push(Item { id, kind, x, y, w, h, value })
+// Build the scene directly into the host's reusable item buffer.
+// IDs and kinds share the editor's hit tester and AppKit paint dispatch.
+priv fn place_item(mut out: [Item], mut n: u64, id: i32, kind: i32,
+                    x: f64, y: f64, w: f64, h: f64, value: f64) {
+    if n < out.len() {
+        out[n] = Item { id, kind, x, y, w, h, value }
+        n = n + 1
+    }
 }
 
 // 0 backdrop, 1 button, 2 text, 3 hairline, 4 canvas, 5 tab, 6 ratio,
 // 7 dial, 8 guide, 9 slider, 10 thumbnail, 11 histogram, 12 status.
-priv fn inspector(s: Screen, mut items: Vec<Item>, panel: f64, top: f64, bottom: f64) {
-    let left = panel + 22.0
-    let span = s.width - left - 22.0
-    let half = span / 2.0
+priv fn inspector(s: Screen, mut items: [Item], mut n: u64, panel: f64, top: f64, bottom: f64) {
+    let left = panel + INSET
+    let span = s.width - left - INSET
+    let half = (span - 4.0) / 2.0
     let h = bottom - top
-    let small = h < 540.0
-    let tab = if small { 43.0 } else { 55.0 }
-    emit_item(mut items, 0, 0, panel, top, s.width - panel, h, 1.0)
-    emit_item(mut items, 0, 3, panel, top, 1.0, h, 0.0)
-    emit_item(mut items, 0, 3, left, top + tab, span, 1.0, 0.0)
-    emit_item(mut items, 10, 5, left, top, half, tab, 0.0)
-    emit_item(mut items, 11, 5, left + half, top, half, tab, 1.0)
-    let foot = bottom - (if small { 49.0 } else { 58.0 })
-    let y = top + tab
+    let compact = h < 540.0
+    let track = top + 16.0
+    place_item(mut items, mut n, 0, 0, panel, top, s.width - panel, h, 1.0)
+    place_item(mut items, mut n, 0, 3, panel, top, 1.0, h, 0.0)
+    place_item(mut items, mut n, 0, 13, left, track, span, CONTROL, 0.0)
+    place_item(mut items, mut n, 10, 5, left + 2.0, track + 2.0, half, SEGMENT, 0.0)
+    place_item(mut items, mut n, 11, 5, left + half + 2.0, track + 2.0, half, SEGMENT, 1.0)
+    let foot = bottom - (if compact { 52.0 } else { 56.0 })
+    let y = track + CONTROL
     let space = foot - y
     if s.mode == 0 {
-        let header = y + space * 0.05
-        emit_item(mut items, 0, 2, left, header, span - 44.0, 24.0, 1.0)
-        emit_item(mut items, 12, 1, left + span - 34.0, header - 2.0, 34.0, 28.0, 0.0)
-        let row = (space * 0.105).min(51.0)
-        let col = (span + 7.0) / 3.0
+        let gap = if compact { 16.0 } else { 20.0 }
+        let header = y + gap
+        place_item(mut items, mut n, 0, 2, left, header, span - 36.0, 24.0, 1.0)
+        place_item(mut items, mut n, 12, 1, left + span - 28.0, header - 2.0, 28.0, 28.0, 0.0)
+        let col = ((span + GAP) / 3.0).floor()
         for i in 0..6 {
             let x = left + (i % 3).to_f64() * col
-            let yy = header + 30.0 + (i / 3).to_f64() * row
-            emit_item(mut items, 20 + i.to_i32(), 6, x, yy, col - 7.0, row - 6.0, i.to_f64())
+            let yy = header + CONTROL + (i / 3).to_f64() * (CONTROL + GAP)
+            let width = if i % 3 == 2 { span - col * 2.0 } else { col - GAP }
+            place_item(mut items, mut n, 20 + i.to_i32(), 6, x, yy, width, CONTROL, i.to_f64())
         }
-        let dial = y + space * 0.385
-        emit_item(mut items, 0, 3, left, dial - 10.0, span, 1.0, 0.0)
-        emit_item(mut items, 0, 2, left, dial, span, 28.0, 2.0)
-        emit_item(mut items, 30, 7, left, dial + 30.0, span, (space * 0.139).min(74.0), 0.0)
-        let row_y = y + space * 0.625
-        let row_h = (space * 0.09).min(36.0)
-        emit_item(mut items, 31, 1, left, row_y, span - 84.0, row_h, 0.0)
-        emit_item(mut items, 32, 1, left + span - 77.0, row_y, 35.0, row_h, 0.0)
-        emit_item(mut items, 33, 1, left + span - 35.0, row_y, 35.0, row_h, 0.0)
-        let guides = y + space * 0.795
-        emit_item(mut items, 0, 3, left, guides - 12.0, span, 1.0, 0.0)
-        emit_item(mut items, 0, 2, left, guides, span, 22.0, 3.0)
-        let part = (span + 6.0) / 4.0
+        let end = header + CONTROL * 3.0 + GAP
+        let dial = end + gap * 2.0
+        place_item(mut items, mut n, 0, 3, left, end + gap, span, 1.0, 0.0)
+        place_item(mut items, mut n, 0, 2, left, dial, span, 24.0, 2.0)
+        let scale_h = if compact { 52.0 } else { 60.0 }
+        place_item(mut items, mut n, 30, 7, left, dial + CONTROL, span, scale_h, 0.0)
+        let row_y = dial + CONTROL + scale_h + 12.0
+        place_item(mut items, mut n, 31, 1, left, row_y, span - 2.0 * (CONTROL + GAP), CONTROL, 0.0)
+        place_item(mut items, mut n, 32, 1, left + span - 2.0 * CONTROL - GAP, row_y, CONTROL, CONTROL, 0.0)
+        place_item(mut items, mut n, 33, 1, left + span - CONTROL, row_y, CONTROL, CONTROL, 0.0)
+        let guides = row_y + CONTROL + gap * 2.0
+        place_item(mut items, mut n, 0, 3, left, guides - gap, span, 1.0, 0.0)
+        place_item(mut items, mut n, 0, 2, left, guides, span, 24.0, 3.0)
+        let part = ((span + GAP) / 4.0).floor()
         for i in 0..4 {
-            emit_item(mut items, 40 + i.to_i32(), 8, left + part * i.to_f64(), guides + 26.0,
-                part - 6.0, (space * 0.09).min(38.0), i.to_f64())
+            let width = if i == 3 { span - part * 3.0 } else { part - GAP }
+            place_item(mut items, mut n, 40 + i.to_i32(), 8, left + part * i.to_f64(), guides + CONTROL,
+                width, CONTROL, i.to_f64())
         }
     } else {
-        let chart = (space * 0.19).min(100.0)
-        emit_item(mut items, 0, 11, left, y + 12.0, span, chart - 13.0, 0.0)
-        let pitch = (space - chart - 13.0) / 6.0
+        let chart = (space * 0.20).min(116.0).floor()
+        place_item(mut items, mut n, 0, 11, left, y + 16.0, span, chart - 16.0, 0.0)
+        let pitch = ((space - chart - 16.0) / 6.0).min(64.0).floor()
         for i in 0..6 {
-            emit_item(mut items, 50 + i.to_i32(), 9, left, y + chart + 8.0 + i.to_f64() * pitch, span, pitch, i.to_f64())
+            place_item(mut items, mut n, 50 + i.to_i32(), 9, left, y + chart + 12.0 + i.to_f64() * pitch, span, pitch, i.to_f64())
         }
     }
-    emit_item(mut items, 0, 3, left, foot, span, 1.0, 0.0)
-    emit_item(mut items, 13, 1, left - 6.0, foot + (bottom - foot) / 2.0 - 15.0, 107.0, 30.0, 0.0)
-    emit_item(mut items, 14, 1, left + span - 103.0, foot + (bottom - foot) / 2.0 - 15.0, 110.0, 30.0, 0.0)
+    place_item(mut items, mut n, 0, 3, left, foot, span, 1.0, 0.0)
+    place_item(mut items, mut n, 13, 1, left - 6.0, foot + (bottom - foot) / 2.0 - 15.0, 107.0, 30.0, 0.0)
+    place_item(mut items, mut n, 14, 1, left + span - 103.0, foot + (bottom - foot) / 2.0 - 15.0, 110.0, 30.0, 0.0)
 }
 
 priv fn strip_width(w: f64) -> i32 { std.num.max(((w - 100.0) / 92.0).floor().to_i32(), 1) }
@@ -97,51 +106,49 @@ pub fn first_visible(width: f64, first: i32, index: i32, count: i32) -> i32 {
 
 @export("iris_layout")
 pub fn layout(s: Screen, mut out: [Item]) -> i32 {
-    let items = Vec<Item>.new()
+    let count: u64 = 0
     let w = s.width
     let h = s.height
-    let top = 60.0
-    let bottom = h - (if h < 740.0 { 88.0 } else { 106.0 })
-    let panel = if s.focus != 0 { w } else { w - (w * 0.235).min(322.0).max(270.0) }
-    emit_item(mut items, 0, 0, 0.0, 0.0, w, h, 0.0)
-    emit_item(mut items, 0, 0, 0.0, 0.0, w, top, 1.0)
-    emit_item(mut items, 0, 2, 86.0, 0.0, 102.0, top, 0.0)
-    emit_item(mut items, 0, 3, 188.0, 18.0, 1.0, 24.0, 0.0)
-    emit_item(mut items, 1, 1, 201.0, 12.0, (w * 0.5 - 306.0).min(290.0), 36.0, 0.0)
-    emit_item(mut items, 0, 3, 0.0, top - 1.0, w, 1.0, 0.0)
+    let top = HEADER
+    let bottom = h - (if h < 740.0 { 84.0 } else { 92.0 })
+    let panel = if s.focus != 0 { w } else { w - (w * 0.23).round().min(304.0).max(272.0) }
+    place_item(mut out, mut count, 0, 0, 0.0, 0.0, w, h, 0.0)
+    place_item(mut out, mut count, 0, 0, 0.0, 0.0, w, top, 1.0)
+    place_item(mut out, mut count, 0, 2, 86.0, 0.0, 102.0, top, 0.0)
+    place_item(mut out, mut count, 0, 3, 188.0, 18.0, 1.0, 24.0, 0.0)
+    place_item(mut out, mut count, 1, 1, 196.0, 14.0, (w * 0.5 - 302.0).min(214.0), CONTROL, 0.0)
+    place_item(mut out, mut count, 0, 3, 0.0, top - 1.0, w, 1.0, 0.0)
     if s.count == 0 {
-        emit_item(mut items, 0, 2, w / 2.0 - 220.0, h / 2.0 - 105.0, 440.0, 110.0, 6.0)
-        emit_item(mut items, 1, 1, w / 2.0 - 79.0, h / 2.0 + 34.0, 158.0, 42.0, 1.0)
+        place_item(mut out, mut count, 0, 2, w / 2.0 - 220.0, h / 2.0 - 105.0, 440.0, 110.0, 6.0)
+        place_item(mut out, mut count, 1, 1, w / 2.0 - 79.0, h / 2.0 + 34.0, 158.0, 42.0, 1.0)
     } else {
-        emit_item(mut items, 0, 2, w / 2.0 - 79.0, 0.0, 158.0, top, 4.0)
-        emit_item(mut items, 2, 1, w - 385.0, 13.0, 34.0, 34.0, 0.0)
-        emit_item(mut items, 3, 1, w - 350.0, 13.0, 34.0, 34.0, 0.0)
-        emit_item(mut items, 0, 3, w - 309.0, 19.0, 1.0, 22.0, 0.0)
-        emit_item(mut items, 4, 1, w - 302.0, 13.0, 36.0, 34.0, 0.0)
-        emit_item(mut items, 15, 1, w - 265.0, 13.0, 78.0, 34.0, 0.0)
-        emit_item(mut items, 5, 1, w - 185.0, 13.0, 36.0, 34.0, 0.0)
-        emit_item(mut items, 6, 1, w - 132.0, 13.0, 112.0, 34.0, 0.0)
+        place_item(mut out, mut count, 0, 2, w / 2.0 - 79.0, 0.0, 158.0, top, 4.0)
+        place_item(mut out, mut count, 2, 1, w - 385.0, 14.0, CONTROL, CONTROL, 0.0)
+        place_item(mut out, mut count, 3, 1, w - 350.0, 14.0, CONTROL, CONTROL, 0.0)
+        place_item(mut out, mut count, 0, 3, w - 309.0, 19.0, 1.0, 22.0, 0.0)
+        place_item(mut out, mut count, 4, 1, w - 302.0, 14.0, 36.0, CONTROL, 0.0)
+        place_item(mut out, mut count, 15, 1, w - 265.0, 14.0, 84.0, CONTROL, 0.0)
+        place_item(mut out, mut count, 5, 1, w - 177.0, 14.0, 36.0, CONTROL, 0.0)
+        place_item(mut out, mut count, 6, 1, w - 132.0, 14.0, 112.0, CONTROL, 0.0)
         let end = if s.focus != 0 { h } else { bottom }
-        emit_item(mut items, 80, 4, 0.0, top, panel, end - top - 38.0, 0.0)
-        emit_item(mut items, 0, 12, 20.0, end - 38.0, panel - 40.0, 38.0, 0.0)
+        place_item(mut out, mut count, 80, 4, 0.0, top, panel, end - top - 38.0, 0.0)
+        place_item(mut out, mut count, 0, 12, 20.0, end - 38.0, panel - 40.0, 38.0, 0.0)
         if s.focus == 0 {
-            inspector(s, mut items, panel, top, bottom)
-            emit_item(mut items, 0, 0, 0.0, bottom, w, h - bottom, 1.0)
-            emit_item(mut items, 0, 3, 0.0, bottom, w, 1.0, 0.0)
+            inspector(s, mut out, mut count, panel, top, bottom)
+            place_item(mut out, mut count, 0, 0, 0.0, bottom, w, h - bottom, 1.0)
+            place_item(mut out, mut count, 0, 3, 0.0, bottom, w, 1.0, 0.0)
             let n = std.num.min(strip_width(w), s.count)
             let start = (w - n.to_f64() * 92.0) / 2.0
             let mid = (h + bottom) / 2.0
-            emit_item(mut items, 7, 1, 9.0, mid - 22.0, 38.0, 44.0, 0.0)
-            emit_item(mut items, 8, 1, w - 47.0, mid - 22.0, 38.0, 44.0, 0.0)
+            place_item(mut out, mut count, 7, 1, 9.0, mid - 22.0, 38.0, 44.0, 0.0)
+            place_item(mut out, mut count, 8, 1, w - 47.0, mid - 22.0, 38.0, 44.0, 0.0)
             let offset = std.num.min(std.num.max(s.first, 0), s.count - n)
             for j in 0..n {
                 let i = j + offset
-                emit_item(mut items, 100 + i, 10, start + j.to_f64() * 92.0 + 4.0, mid - 30.0, 84.0, 60.0, i.to_f64())
+                place_item(mut out, mut count, 100 + i, 10, start + j.to_f64() * 92.0 + 4.0, mid - 30.0, 84.0, 60.0, i.to_f64())
             }
         }
     }
-    let count = std.num.min(items.len(), out.len())
-    for i in 0..count { out[i] = items[i] }
     count.to_i32()
 }
 

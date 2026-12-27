@@ -3,6 +3,7 @@ import AppKit
 struct CompareTests {
     @MainActor static func run(_ editor: Editor) {
         checkProjection()
+        checkControls()
         let doc = editor.draft!
         let original = doc.revision
         let originalOutline = editor.compareOutline
@@ -33,6 +34,33 @@ struct CompareTests {
         editor.action(10)
         precondition(!editor.comparing && !editor.focus && editor.mode == 0 && doc.revision.matches(original))
         editor.compareOutline = originalOutline
+    }
+
+    // Check the same display lists the renderer and mouse handling use.
+    private static func checkControls() {
+        for size in [(940, 640), (1000, 739), (1152, 740), (1280, 832), (1512, 982), (2560, 1440)] {
+            for mode: Int32 in [0, 1, 2, 3] {
+                var screen = iris_Screen(width: Double(size.0), height: Double(size.1), mode: mode % 2,
+                                         grid: 0, count: 200, index: 0, first: 0, focus: mode >= 2 ? mode : 0)
+                var items = [iris_Item](repeating: iris_Item(), count: 256)
+                let count = mode < 2 ? iris_layout(&screen, &items, 256) : iris_review_layout(&screen, &items, 256)
+                let controls = items.prefix(Int(count)).filter { $0.id > 0 }
+                for item in controls {
+                    let box = item.rect
+                    precondition(box.minX >= 0 && box.minY >= 0 && box.maxX <= screen.width && box.maxY <= screen.height)
+                    precondition(!controls.contains { $0.id != item.id && $0.rect.intersects(box) },
+                                 "Overlapping controls at \(size) for id \(item.id)")
+                    precondition(iris_hit(items, Int(count), box.midX, box.midY) == item.id)
+                    if item.kind == 6 || item.kind == 8 {
+                        precondition(box.height == 32)
+                    }
+                }
+            }
+        }
+        precondition(uiFont(.control).familyName?.hasPrefix("Inter") == true, "Inter must ship with the app")
+        let attrs: [NSAttributedString.Key: Any] = [.font: uiFont(.caption, digits: true)]
+        let widths = ["11", "88", "90"].map { ($0 as NSString).size(withAttributes: attrs).width }
+        precondition(widths.max()! - widths.min()! < 0.01, "Use tabular digits on numeric controls")
     }
 
     private static func checkProjection() {
