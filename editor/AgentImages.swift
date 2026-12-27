@@ -124,7 +124,7 @@ enum AgentImages {
         let context = try bitmap(width: width, height: height)
         context.setFillColor(color(0x151618))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let indexFont = CTFontCreateWithName("Menlo-Bold" as CFString, 18, nil)
+        let indexFont = CTFontCreateWithName("Menlo-Regular" as CFString, 18, nil)
         let placeholderFont = CTFontCreateWithName("HelveticaNeue-Medium" as CFString, 15, nil)
 
         for (position, frame) in frames.enumerated() {

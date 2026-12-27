@@ -19,7 +19,7 @@ The preview uses local R2 storage. Keep the build output separate from the repos
 2. In a signed-in Wrangler session, upload the new version to the private bucket. Choose a new version for each build and preserve existing objects.
 
    ```sh
-   version=v1.4.0
+   version=v1.4.1
    for file in Koma-macOS-arm64.zip koma-review.zip SHA256SUMS
    do
      npx wrangler@4 r2 object put "koma-releases/$version/$file" --remote --file=".local/dist/$file"

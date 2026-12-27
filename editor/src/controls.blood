@@ -302,3 +302,44 @@ test "plan distinguishes a restore, an aligned crop and a new JPEG" {
     r.w = 1e30
     assert !valid(r)
 }
+
+// During a drag only the area outside the crop needs dimming. Partition the
+// viewport into disjoint bands in device pixels. Only shade boundaries snap.
+@repr(C) @derive(Copy)
+pub struct ShadeBands {
+    top: Box, bottom: Box, left: Box, right: Box
+}
+
+@export("iris_crop_shade")
+pub fn crop_shade(area: Box, crop: Box) -> ShadeBands {
+    let x = crop.x.round().max(area.x).min(area.x + area.w)
+    let y = crop.y.round().max(area.y).min(area.y + area.h)
+    let end_x = (crop.x + crop.w).round().max(x).min(area.x + area.w)
+    let end_y = (crop.y + crop.h).round().max(y).min(area.y + area.h)
+    ShadeBands {
+        top: Box { x: area.x, y: area.y, w: area.w, h: y - area.y },
+        bottom: Box { x: area.x, y: end_y, w: area.w, h: area.y + area.h - end_y },
+        left: Box { x: area.x, y, w: x - area.x, h: end_y - y },
+        right: Box { x: end_x, y, w: area.x + area.w - end_x, h: end_y - y },
+    }
+}
+
+test "the crop shade covers each exterior point once, including clipped crops" {
+    let viewport = Box { x: 1.0, y: 2.0, w: 10.0, h: 8.0 }
+    for x in 0..13 {
+        let frame = Box { x: x.to_f64(), y: 3.0, w: 6.0, h: 4.0 }
+        let b = crop_shade(viewport, frame)
+        let bands = [b.top, b.bottom, b.left, b.right]
+        for i in 0..80 {
+            let px = (i % 10).to_f64() + 1.5
+            let py = (i / 10).to_f64() + 2.5
+            let hits: i32 = 0
+            for j in 0..4 {
+                let q = bands[j]
+                if px >= q.x && px < q.x + q.w && py >= q.y && py < q.y + q.h { hits = hits + 1 }
+            }
+            let inside = px >= frame.x && px < frame.x + frame.w && py >= frame.y && py < frame.y + frame.h
+            assert hits == (if inside { 0 } else { 1 })
+        }
+    }
+}

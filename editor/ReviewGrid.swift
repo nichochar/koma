@@ -24,11 +24,41 @@ extension Editor {
     }
 }
 
+// Keep AppKit button semantics, keyboard focus and actions in the sheet.
+// Appearance and interaction states come from the editor's shared components.
+private final class ReviewButton: NSButton {
+    private var hot = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+    var segment = false
+    override var isFlipped: Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+    override func mouseEntered(with event: NSEvent) { hot = true }
+    override func mouseExited(with event: NSEvent) { hot = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
+        let r = segment ? bounds.insetBy(dx: 0, dy: 2) : bounds
+        let shade = surface(r, segment ? .segment : .button, enabled: isEnabled,
+                            selected: segment && state == .on, hot: hot, down: isHighlighted)
+        textLabel(title, r, .control, shade, .center, mono: segment)
+    }
+}
+
 // A sheet keeps the shoot and its drafts fixed while reviewing picks.
 // Resolve archived notes on a separate queue, never on the draw path.
 final class ReviewGrid: NSView {
     let scroll = NSScrollView()
-    let filter = NSSegmentedControl(labels: ["All", "Picks"], trackingMode: .selectOne, target: nil, action: nil)
+    private let track: CGRect
+    private let all = ReviewButton()
+    private let picks = ReviewButton()
     let tiles: ReviewTiles
     private let scan = OperationQueue()
     private var remaining = 0
@@ -38,23 +68,25 @@ final class ReviewGrid: NSView {
 
     init(editor: Editor, size: CGSize) {
         let width = size.width
+        track = CGRect(x: (width - 244) / 2, y: 16, width: 244, height: 32)
         let photoArea = CGRect(x: 0, y: 65, width: width, height: size.height - 98)
         tiles = ReviewTiles(editor: editor, size: photoArea.size)
         super.init(frame: CGRect(origin: .zero, size: size))
-        filter.frame = CGRect(x: (width - 246) / 2, y: 17, width: 246, height: 32)
-        filter.font = uiFont(.control)
-        filter.selectedSegment = 0
-        filter.target = self
-        filter.action = #selector(filterChanged)
-        filter.setWidth(116, forSegment: 0)
-        filter.setWidth(116, forSegment: 1)
-        filter.segmentStyle = .rounded
-        filter.selectedSegmentBezelColor = Palette.current.active
-        addSubview(filter)
-        let close = NSButton(title: "Done", target: self, action: #selector(dismiss))
+        let segmentWidth = (track.width - 4) / 2
+        for (i, button) in [all, picks].enumerated() {
+            button.segment = true
+            button.setButtonType(.radio)
+            button.target = self
+            button.action = #selector(filterChanged(_:))
+            button.frame = CGRect(x: track.minX + 2 + CGFloat(i) * segmentWidth, y: track.minY,
+                                  width: segmentWidth, height: track.height)
+            button.font = uiFont(.control)
+            addSubview(button)
+        }
+        all.state = .on
+        let close = ReviewButton(title: "Done", target: self, action: #selector(dismiss))
         close.font = uiFont(.control)
-        close.bezelStyle = .rounded
-        close.frame = CGRect(x: width - 102, y: 17, width: 86, height: 32)
+        close.frame = CGRect(x: width - 102, y: track.minY, width: 82, height: track.height)
         close.keyEquivalent = "\u{1b}"
         addSubview(close)
         scroll.frame = photoArea
@@ -87,14 +119,14 @@ final class ReviewGrid: NSView {
     required init?(coder: NSCoder) { fatalError("Use init(editor:size:)") }
 
     private func updateCounts() {
-        let picks = tiles.notes.values.filter(\.pick).count
-        filter.setLabel("All  \(tiles.files.count)", forSegment: 0)
-        filter.setLabel(remaining > 0 ? "Picks  …" : "★  Picks  \(picks)", forSegment: 1)
-        filter.setEnabled(remaining == 0 && picks > 0, forSegment: 1)
+        let count = tiles.notes.values.filter(\.pick).count
+        all.title = "All  \(tiles.files.count)"
+        picks.title = remaining > 0 ? "Picks  …" : "Picks  \(count)"
+        picks.isEnabled = remaining == 0 && count > 0
     }
 
-    @objc func filterChanged() {
-        tiles.rebuild(picksOnly: filter.selectedSegment == 1, preserving: selectedIndex)
+    @objc private func filterChanged(_ sender: NSButton) {
+        tiles.rebuild(picksOnly: sender === picks, preserving: selectedIndex)
         window?.makeFirstResponder(self)
     }
 
@@ -122,7 +154,9 @@ final class ReviewGrid: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
         box(bounds, canvas)
+        surface(track, .track)
         textLabel("Review", CGRect(x: 24, y: 0, width: 180, height: 63), .brand, ink)
         box(CGRect(x: 0, y: 63, width: bounds.width, height: 1), rule)
         textLabel("Click to compare     ·     Arrow keys to browse     ·     Return to open     ·     Esc to close",
@@ -219,6 +253,7 @@ final class ReviewTiles: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
         box(dirtyRect, canvas)
         let rectToDraw = visibleRect.intersection(dirtyRect)
         guard !rectToDraw.isEmpty else { return }
@@ -234,7 +269,7 @@ final class ReviewTiles: NSView {
             box(r, body, 6)
             surface(r, .thumbnail, selected: cursor == n)
             let frame = CGRect(x: r.minX + 6, y: r.minY + 6, width: r.width - 12, height: r.height - 40)
-            box(frame, color(0x0d0e10), 3)
+            box(frame, canvas, 3)
             if let image = cache.object(forKey: NSNumber(value: i)) {
                 let scale = min(frame.width / CGFloat(image.width), frame.height / CGFloat(image.height))
                 let w = CGFloat(image.width) * scale

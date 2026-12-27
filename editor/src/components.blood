@@ -12,31 +12,31 @@ pub struct Face {
     size: f64, weight: f64, tracking: f64
 }
 
+// All roles use Inter Regular. Grouping, contrast and surfaces carry emphasis.
 // Caption, label, control, heading, review, brand and empty-state title.
 @export("iris_face")
 pub fn face(role: i32) -> Face {
+    if role >= 1 && role <= 3 { return Face { size: 13.0, weight: 400.0, tracking: -0.05 } }
     match role {
-        0 => Face { size: 11.5, weight: 450.0, tracking: 0.0 },
-        1 => Face { size: 13.0, weight: 415.0, tracking: -0.10 },
-        2 => Face { size: 13.0, weight: 485.0, tracking: -0.13 },
-        3 => Face { size: 13.0, weight: 575.0, tracking: -0.15 },
-        4 => Face { size: 15.0, weight: 415.0, tracking: -0.20 },
-        5 => Face { size: 17.0, weight: 640.0, tracking: -0.55 },
-        _ => Face { size: 24.0, weight: 580.0, tracking: -0.70 },
+        0 => Face { size: 11.5, weight: 400.0, tracking: 0.0 },
+        4 => Face { size: 15.0, weight: 400.0, tracking: -0.20 },
+        5 => Face { size: 17.0, weight: 400.0, tracking: -0.35 },
+        _ => Face { size: 24.0, weight: 400.0, tracking: -0.70 },
     }
 }
 
 // Tints: clear, ink, secondary, disabled, control, edge, hover, pressed,
-// selected, selected edge, accent, on accent, accent hover, track, selected text.
+// selected, selected edge, accent, on accent, accent hover, track, accent text,
+// selected choice edge, selected hover.
 @repr(C) @derive(Copy)
 pub struct Surface {
-    fill: i32, border: i32, text: i32, radius: f64, stroke: f64
+    fill: i32, border: i32, text: i32, radius: f64, stroke: f64, lift: f64
 }
 
 // Variants: quiet, button, primary, segment, track, field, thumbnail.
 @export("iris_surface")
 pub fn surface(kind: i32, enabled: bool, selected: bool, hot: bool, down: bool) -> Surface {
-    let base = Surface { fill: 0, border: 0, text: 2, radius: 6.0, stroke: 0.75 }
+    let base = Surface { fill: 0, border: 0, text: 2, radius: 6.0, stroke: 0.75, lift: 0.0 }
     if kind == 4 { return Surface { fill: 13, radius: 8.0, ..base } }
     if kind == 6 {
         return Surface { border: if selected { 10 } else if hot { 2 } else { 0 },
@@ -51,12 +51,13 @@ pub fn surface(kind: i32, enabled: bool, selected: bool, hot: bool, down: bool) 
     }
     if kind == 5 { return Surface { fill: 13, text: if selected { 14 } else { 2 }, radius: 5.0, ..base } }
     let fill = if down { 7 } else if hot { 6 } else { 4 }
-    if kind == 3 && selected {
-        return Surface { fill: if hot { 7 } else { 8 }, border: 9, text: 1, ..base }
+    let lift = if down { 0.0 } else { 1.0 }
+    if (kind == 1 || kind == 3) && selected {
+        return Surface { fill: if down { 7 } else if hot { 16 } else { 8 },
+            border: if kind == 1 { 15 } else { 9 }, text: 1, lift, ..base }
     }
     if kind == 1 {
-        if selected { return Surface { fill: if hot { 6 } else { 15 }, border: 10, text: 14, ..base } }
-        return Surface { fill, border: if hot { 9 } else { 5 }, text: 1, ..base }
+        return Surface { fill, border: if down { 0 } else if hot { 9 } else { 5 }, text: 1, lift, ..base }
     }
     Surface { fill: if hot || down { fill } else { 0 },
         text: if selected { 14 } else if hot || down { 1 } else { 2 }, ..base }
@@ -65,10 +66,20 @@ pub fn surface(kind: i32, enabled: bool, selected: bool, hot: bool, down: bool) 
 test "disabled controls ignore the pointer and pressed controls share one feedback policy" {
     for kind in 0..4 {
         let disabled = surface(kind.to_i32(), false, true, true, true)
-        assert disabled.text == 3 && disabled.border == 0
+        assert disabled.text == 3 && disabled.border == 0 && disabled.lift == 0.0
     }
-    assert surface(1, true, true, false, false).border == 10
+    assert surface(1, true, true, false, false).border == 15
     assert surface(3, true, true, false, false).fill == 8
     assert surface(0, true, false, true, true).fill == 7
-    assert face(2).size == face(3).size && face(2).weight < face(3).weight
+    for kind in 1..4 {
+        let id = kind.to_i32()
+        assert surface(id, true, true, true, true).lift == 0.0
+        assert surface(id, true, true, true, false).fill != surface(id, true, true, false, false).fill
+        assert surface(id, true, true, true, false).fill != surface(id, true, true, true, true).fill
+    }
+}
+
+test "regular type stays consistent across controls and headings" {
+    for role in 0..7 { assert face(role.to_i32()).weight == 400.0 }
+    assert face(2).size == face(3).size && face(2).tracking == face(3).tracking
 }

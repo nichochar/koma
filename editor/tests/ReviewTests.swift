@@ -54,8 +54,12 @@ enum ReviewTests {
         EditorTests.wait("Offscreen edit survives prefetch") { editor.preview != nil }
         precondition(editor.draft === jobs[1].doc && editor.draft?.review == note)
         let grid = ReviewGrid(editor: editor, size: CGSize(width: 900, height: 520))
-        grid.filter.selectedSegment = 1
-        grid.filterChanged()
+        let filters = grid.subviews.compactMap { $0 as? NSButton }
+        let picks = filters.first { $0.title.hasPrefix("Picks") }!
+        let all = filters.first { $0.title.hasPrefix("All") }!
+        precondition(all.state == .on && picks.isEnabled)
+        picks.performClick(nil)
+        precondition(all.state == .off && picks.state == .on)
         precondition(grid.selectedIndex == 1)
         grid.tiles.move(1)
         precondition(grid.selectedIndex == 2)

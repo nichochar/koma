@@ -30,7 +30,6 @@ enum Palette: String, CaseIterable {
 
     var accent: NSColor { colors.accent }
     var hover: NSColor { colors.hover }
-    var active: NSColor { colors.active }
     var secondary: NSColor { colors.secondary }
     var onAccent: NSColor { colors.onAccent }
 
@@ -47,14 +46,12 @@ enum Palette: String, CaseIterable {
     private struct Colors {
         let accent: NSColor
         let hover: NSColor
-        let active: NSColor
         let secondary: NSColor
         let onAccent: NSColor
 
-        init(accent: Int, hover: Int, active: Int, secondary: Int, onAccent: Int) {
+        init(accent: Int, hover: Int, secondary: Int, onAccent: Int) {
             self.accent = Self.srgb(accent)
             self.hover = Self.srgb(hover)
-            self.active = Self.srgb(active)
             self.secondary = Self.srgb(secondary)
             self.onAccent = Self.srgb(onAccent)
         }
@@ -66,15 +63,15 @@ enum Palette: String, CaseIterable {
     }
 
     private static let tideColors = Colors(
-        accent: 0x84d9c4, hover: 0xa4e8d6, active: 0x233c38, secondary: 0xb2e8d9, onAccent: 0x102923)
+        accent: 0x84d9c4, hover: 0xa4e8d6, secondary: 0xb2e8d9, onAccent: 0x102923)
     private static let blueHourColors = Colors(
-        accent: 0x90bbf8, hover: 0xb1d0ff, active: 0x28384f, secondary: 0xc1d9fc, onAccent: 0x14253e)
+        accent: 0x90bbf8, hover: 0xb1d0ff, secondary: 0xc1d9fc, onAccent: 0x14253e)
     private static let irisColors = Colors(
-        accent: 0xcea9f3, hover: 0xe0c4fb, active: 0x3d2d49, secondary: 0xe8ccf8, onAccent: 0x291735)
+        accent: 0xcea9f3, hover: 0xe0c4fb, secondary: 0xe8ccf8, onAccent: 0x291735)
     private static let pollenColors = Colors(
-        accent: 0xe7d584, hover: 0xf1e4a6, active: 0x403922, secondary: 0xf0e6b7, onAccent: 0x2a240f)
+        accent: 0xe7d584, hover: 0xf1e4a6, secondary: 0xf0e6b7, onAccent: 0x2a240f)
     private static let emberColors = Colors(
-        accent: 0xff9474, hover: 0xffb295, active: 0x493029, secondary: 0xffc5b3, onAccent: 0x351c14)
+        accent: 0xff9474, hover: 0xffb295, secondary: 0xffc5b3, onAccent: 0x351c14)
 
     @MainActor
     static func install(in menu: NSMenu, editor: Editor) {

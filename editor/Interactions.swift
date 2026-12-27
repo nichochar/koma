@@ -144,6 +144,21 @@ extension Editor {
         var transform = d.transform
         var target = d.item
         iris_gesture(&next, &target, &transform, d.handle, d.start.x, d.start.y, dx, dy, d.fine)
+        // A moving frame changes the mask and dimensions. Repaint the
+        // rest only when Save or Reset changes state, and on release.
+        if target.id == 80 && mode == 0 {
+            let dirty = doc.dirty
+            let reset = canUse(13)
+            doc.revision = next
+            if dirty == doc.dirty && reset == canUse(13) {
+                for item in items where item.kind == 4 || item.kind == 12 {
+                    setNeedsDisplay(item.rect)
+                }
+            } else {
+                needsDisplay = true
+            }
+            return
+        }
         doc.revision = next
         updateTone()
     }

@@ -6,14 +6,13 @@ func color(_ rgb: Int, _ alpha: Double = 1) -> NSColor {
         blue: Double(rgb & 255) / 255, alpha: alpha)
 }
 private var accent: NSColor { Palette.current.accent }
-let ink = color(0xf5f5f6)
-let muted = color(0xb3b4b8)
-let canvas = color(0x101113)
-let body = color(0x202124)
-let raised = color(0x2d2e31)
-let rule = color(0x37383b)
-let dim = color(0x96979b)
-private var active: NSColor { Palette.current.active }
+let ink = color(0xececec)
+let muted = color(0xb6b6b6)
+let canvas = color(0x191919)
+let body = color(0x292929)
+let raised = color(0x373737)
+let rule = color(0x3a3a3a)
+let dim = color(0x9d9d9d)
 
 func box(_ rect: CGRect, _ fill: NSColor, _ radius: Double = 0, edge: NSColor? = nil, width: Double = 1) {
     let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
@@ -61,10 +60,9 @@ private let inter: CGFont? = {
 
 func uiFont(_ role: TypeRole, digits: Bool = false) -> NSFont {
     let face = iris_face(role.rawValue)
-    let weight: NSFont.Weight = face.weight >= 580 ? .semibold : face.weight >= 470 ? .medium : .regular
     guard let inter else {
-        return digits ? .monospacedDigitSystemFont(ofSize: face.size, weight: weight)
-                      : .systemFont(ofSize: face.size, weight: weight)
+        return digits ? .monospacedDigitSystemFont(ofSize: face.size, weight: .regular)
+                      : .systemFont(ofSize: face.size, weight: .regular)
     }
     let variation: [NSNumber: NSNumber] = [0x77676874: NSNumber(value: face.weight), 0x6f70737a: 14]
     var attributes: [CFString: Any] = [kCTFontVariationAttribute: variation]
@@ -104,18 +102,24 @@ func textLabel(_ text: String, _ rect: CGRect, _ role: TypeRole = .control,
 }
 
 private let neutral: [NSColor] = [
-    .clear, ink, muted, color(0x858589), raised, color(0x45464a), color(0x38393d), color(0x46474b),
-    color(0x38393d), color(0x525358),
+    .clear, ink, muted, color(0x868686), raised, color(0x434343), color(0x414141), color(0x303030),
+    color(0x464646), color(0x555555),
 ]
+
+private let elevation = color(0, 0.24)
+private let track = color(0x333333)
+private let choiceEdge = color(0x727272)
+private let selectedHover = color(0x505050)
 
 private func tint(_ id: Int32) -> NSColor {
     switch id {
     case 10: return Palette.current.accent
     case 11: return Palette.current.onAccent
     case 12: return Palette.current.hover
-    case 13: return color(0x161719)
+    case 13: return track
     case 14: return Palette.current.secondary
-    case 15: return Palette.current.active
+    case 15: return choiceEdge
+    case 16: return selectedHover
     default: return neutral[Int(id)]
     }
 }
@@ -126,6 +130,9 @@ func surface(_ rect: CGRect, _ kind: Component, enabled: Bool = true, selected: 
     let style = iris_surface(kind.rawValue, enabled, selected, hot, down)
     if style.fill != 0 || style.border != 0 {
         let offset = style.border == 0 ? 0 : style.stroke / 2
+        if style.lift > 0 {
+            box(rect.offsetBy(dx: 0, dy: style.lift), elevation, style.radius)
+        }
         box(rect.insetBy(dx: offset, dy: offset), tint(style.fill), style.radius,
             edge: style.border == 0 ? nil : tint(style.border), width: style.stroke)
     }
@@ -335,7 +342,7 @@ private func guides(_ r: CGRect, _ grid: Int32, small: Bool = false, selected: B
         parts = (1..<n).map { Double($0) / Double(n) }
     default: parts = []
     }
-    let shade = small ? (selected ? accent : muted) : color(0xffffff, grid == 2 ? 0.49 : 0.76)
+    let shade = small ? (selected ? ink : muted) : color(0xffffff, grid == 2 ? 0.49 : 0.76)
     for v in parts {
         let x = r.minX + r.width * v
         let y = r.minY + r.height * v
@@ -343,6 +350,29 @@ private func guides(_ r: CGRect, _ grid: Int32, small: Bool = false, selected: B
         line(CGPoint(x: r.minX, y: y), CGPoint(x: r.maxX, y: y), shade, small ? 0.7 : 0.8)
     }
     if small { box(r, .clear, 1, edge: shade) }
+}
+
+private let cropDim = color(0x08090b, 0.65)
+
+func dimOutside(_ crop: CGRect, in area: CGRect, using c: CGContext) {
+    // Snap shared edges once in device space. A fractional overlap would
+    // darken one row twice. The frame and saved crop keep their precision.
+    let viewport = area.applying(c.ctm).standardized
+    let frame = crop.applying(c.ctm).standardized
+    var outer = iris_Box(x: viewport.minX, y: viewport.minY, w: viewport.width, h: viewport.height)
+    var inner = iris_Box(x: frame.minX, y: frame.minY, w: frame.width, h: frame.height)
+    let bands = iris_crop_shade(&outer, &inner)
+    func fill(_ r: iris_Box) {
+        if r.w > 0 && r.h > 0 { c.fill(CGRect(x: r.x, y: r.y, width: r.w, height: r.h)) }
+    }
+    c.saveGState()
+    c.concatenate(c.ctm.inverted())
+    c.setFillColor(cropDim.cgColor)
+    fill(bands.top)
+    fill(bands.bottom)
+    fill(bands.left)
+    fill(bands.right)
+    c.restoreGState()
 }
 
 private func frameMarks(_ rect: CGRect) {
@@ -419,6 +449,8 @@ extension Editor: NSViewToolTipOwner {
     }
 
     func paint(_ dirty: CGRect) {
+        // Preserve antialiasing without thickening small white text on charcoal.
+        NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
         layoutItems()
         for t in items where dirty.intersects(t.rect.insetBy(dx: -5, dy: -5)) {
             let r = t.rect
@@ -498,11 +530,7 @@ extension Editor: NSViewToolTipOwner {
             image, into: c, area: a, center: CGPoint(x: p.x + size.width / 2, y: p.y + size.height / 2),
             size: size, angle: before ? 0 : r.angle * .pi / 180, cache: cropping)
         if cropping {
-            let mask = NSBezierPath(rect: a)
-            mask.appendRect(crop)
-            mask.windingRule = .evenOdd
-            color(0x08090b, 0.65).setFill()
-            mask.fill()
+            dimOutside(crop, in: a, using: c)
             c.saveGState()
             c.setShadow(offset: .zero, blur: 1.3, color: NSColor.black.cgColor)
             guides(crop, drag?.item.id == 30 ? 2 : grid)
@@ -566,7 +594,7 @@ extension Editor: NSViewToolTipOwner {
         switch t.id {
         case 1:
             if t.value == 1 {
-                textLabel("Choose folder", r, .heading, Palette.current.onAccent, .center)
+                textLabel("Choose folder", r, .control, tint, .center)
             } else {
                 symbol("folder", CGPoint(x: r.minX + 15, y: r.midY), 15, muted)
                 if r.width >= 138 {
@@ -585,7 +613,7 @@ extension Editor: NSViewToolTipOwner {
             let isSaved = draft?.record.edit != nil && draft?.dirty == false
             let text = saving ? "Saving…" : isSaved ? "Saved" : "Save edit"
             let fg = tint
-            textLabel(text, r.right(saving ? 0 : 24), .heading, fg, .center)
+            textLabel(text, r.right(saving ? 0 : 24), .control, fg, .center)
             if !saving {
                 textLabel(isSaved ? "✓" : "⌘S", r.left(77), .caption, fg.withAlphaComponent(0.8))
             }
@@ -638,7 +666,7 @@ extension Editor: NSViewToolTipOwner {
         let context = NSGraphicsContext.current!.cgContext
         context.saveGState()
         NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).addClip()
-        box(r, comparing ? color(0x151619) : raised)
+        box(r, comparing ? color(0x1e1e1e) : raised)
         if let img = thumbnail(url) {
             let xScale = r.width / Double(img.width)
             let yScale = r.height / Double(img.height)
@@ -658,7 +686,7 @@ extension Editor: NSViewToolTipOwner {
         }
         if comparing && isPick(url) {
             let badge = CGRect(x: r.minX + 4, y: r.maxY - 19, width: 16, height: 16)
-            box(badge, color(0x101113, 0.88), 4)
+            box(badge, color(0x191919, 0.88), 4)
             symbol("star.fill", badge.center, 8, accent)
         }
     }
@@ -706,7 +734,7 @@ extension Editor: NSViewToolTipOwner {
             NSGradient(colors: [color(0x638fdb), dim, color(0xf7b04c)])?.draw(
                 in: CGRect(x: r.minX + 5, y: y - 1.5, width: r.width - 10, height: 3), angle: 0)
         } else {
-            box(CGRect(x: r.minX + 5, y: y - 1.5, width: r.width - 10, height: 3), color(0x494b51), 1.5)
+            box(CGRect(x: r.minX + 5, y: y - 1.5, width: r.width - 10, height: 3), color(0x535353), 1.5)
             box(CGRect(x: min(x, r.midX), y: y - 1.5, width: abs(x - r.midX), height: 3), accent, 1.5)
         }
         box(CGRect(x: r.midX - 0.5, y: y - 4, width: 1, height: 8), muted)

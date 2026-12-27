@@ -1,5 +1,5 @@
 // Keep the bucket private. Only explicitly released versions can be fetched.
-const versions = new Set(['v1.3.0', 'v1.4.0'])
+const versions = new Set(['v1.3.0', 'v1.4.0', 'v1.4.1'])
 const files = new Set(['Koma-macOS-arm64.zip', 'koma-review.zip', 'SHA256SUMS'])
 
 export default {

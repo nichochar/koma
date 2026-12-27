@@ -1,5 +1,13 @@
 # Editor performance
 
+## Koma 1.4.1
+
+For the interface update, I reran the previous build and the new build on the same M4 Pro with the same 12 generated 40 MP JPEGs. The median full 2× crop redraw went from 7.16 to 6.38 ms over 30 samples. The earlier 1.4 run below was faster than either of these, so treat these as a pair of observations. The measurements vary with system load. A square save rose from 374 to 441 ms, while a save with rotation and exposure fell from 297 to 261 ms. Each save test has only four samples.
+
+Blood now divides the dimmed area into four rectangles that meet at device pixel boundaries. The renderer fills those strips directly. During an actual crop drag, Koma can also skip repainting unchanged controls. The full redraw test still paints the entire editor on every sample and excludes that extra saving.
+
+Raw milliseconds for [the 1.4 rerun](../docs/benchmarks/v1.4-repeat.json) and [1.4.1](../docs/benchmarks/v1.4.1.json) include the shared fixture digest.
+
 ## Koma 1.3 to 1.4
 
 The 40 MP benchmark uses the same 12 generated JPEGs and fixture digest in both versions. These are medians in milliseconds from one run per version on an M4 Pro with macOS 26.3 and Blood 0.0.24. The second build includes Inter, the new components and the expanded format support. This measures the local editor, including the app side of agent requests. It excludes MCP transport, model time and the display compositor.

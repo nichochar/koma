@@ -1,6 +1,6 @@
 namespace iris
 
-@derive(Copy)
+@repr(C) @derive(Copy)
 pub struct Box {
     x: f64
     y: f64

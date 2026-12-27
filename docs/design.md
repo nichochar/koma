@@ -16,13 +16,20 @@ The photo gets the most space. The inspector groups related decisions together a
 | --- | --- | --- |
 | Caption | 11.5 | Secondary details, shortcut hints, slider values |
 | Label | 13 | Reading text |
-| Control | 13 | Buttons, tool names and options |
-| Heading | 13 | Section titles, filename and primary action |
+| Control | 13 | Every button, including Save, tool names and options |
+| Heading | 13 | Section titles and the current filename |
 | Review | 15 | Agent note, with smaller roles for long notes |
 | Brand | 17 | Koma and sheet title |
 | Title | 24 | Empty folder view |
 
-[Inter](https://rsms.me/inter/) uses its text optical size and tabular digits for numbers. The system font is the fallback. Use a heavier weight for a heading at the same size as its controls. Reserve gold or the user's chosen accent for the primary action, active options and edit state.
+Use [Inter](https://rsms.me/inter/) Regular at weight 400 and optical size 14 for all app text. The fallback is the regular system font. Buttons, section headings and labels all use 13 points with −0.05 points of tracking. Keep numerals tabular for dimensions, counts and slider values. Selecting or hovering a button never changes its font or moves its label.
+
+## States and emphasis
+
+- Group controls with space and fine rules. Use light ink for the task, softer gray for context and quiet gray for unavailable actions.
+- Keep neutral surfaces around the photo. A selected tab or option gets a lighter fill and a fine edge. A one-point shadow lifts buttons off the panel. Pressing a button removes its shadow. Hover and press have distinct fills even on a selected choice.
+- Reserve Pollen or the chosen accent for the primary action, the active frame, edit feedback and precise indicators such as the angle needle. Buttons that switch modes use the same gray selection treatment across palettes.
+- Review uses the same surfaces for All, Picks and Done. AppKit supplies the radio buttons' keyboard and accessibility behavior.
 
 The inspector uses 20 points of horizontal padding. Actions are 32 points high. The two options in a 32-point segmented control have 2 points of inset. A 6-point gap separates related actions. Section spacing moves from 20 to 16 points in compact windows. Component corners use a 6-point radius and 0.75-point borders.
 

@@ -118,7 +118,7 @@ priv fn reply(server: Server, raw: str) -> str
         "ping" => success(id, "{}"),
         "initialize" => {
             let protocol = version(key(params, "protocolVersion"))
-            success(id, "{\"protocolVersion\":\"$protocol\",\"serverInfo\":{\"name\":\"iris\",\"title\":\"Koma\",\"version\":\"1.4.0\"},\"capabilities\":{\"tools\":{\"listChanged\":false}},\"instructions\":${quoted(server.instructions)}}")
+            success(id, "{\"protocolVersion\":\"$protocol\",\"serverInfo\":{\"name\":\"iris\",\"title\":\"Koma\",\"version\":\"1.4.1\"},\"capabilities\":{\"tools\":{\"listChanged\":false}},\"instructions\":${quoted(server.instructions)}}")
         },
         "tools/list" => success(id, "{\"tools\":${server.tools.encode()}}"),
         "tools/call" => {

@@ -41,6 +41,36 @@ struct EditorTests {
         precondition(CGImageDestinationFinalize(destination))
     }
 
+    // Fractional edges must never double-dim a row or leave a bright seam.
+    static func checkCropShade() {
+        for scale in [1, 2] {
+            let c = CGContext(data: nil, width: 64 * scale, height: 48 * scale,
+                              bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.translateBy(x: 0, y: CGFloat(c.height))
+            c.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+            let area = CGRect(x: 0, y: 0, width: 64, height: 48)
+            for dy in [0.1, 0.35, 0.5, 0.8] {
+                c.setFillColor(gray: 1, alpha: 1)
+                c.fill(area)
+                let crop = CGRect(x: 8.2, y: 10 + dy, width: 30.3, height: 22.3)
+                dimOutside(crop, in: area, using: c)
+                c.flush()
+                let pixels = c.data!.assumingMemoryBound(to: UInt8.self)
+                let dark = pixels[0]
+                precondition(dark > 0 && dark < 200)
+                for y in 0..<c.height {
+                    for x in 0..<c.width {
+                        let value = pixels[y * c.bytesPerRow + x * 4]
+                        precondition(value == dark || value == 255, "Uneven crop shade")
+                        if x < 6 * scale || x > 41 * scale { precondition(value == dark) }
+                        if x == 20 * scale && y == 24 * scale { precondition(value == 255) }
+                    }
+                }
+            }
+        }
+    }
+
     // The fast crop backdrop must survive a Retina scale change and rotation
     // without moving the preview by even a single pixel.
     static func checkBackdrop(_ image: CGImage) {
@@ -219,6 +249,7 @@ struct EditorTests {
         ready()
         elapsed("Open first photo in Crop")
         CompareTests.run(editor)
+        checkCropShade()
         checkBackdrop(editor.preview!)
         precondition(editor.histogram.isEmpty)
         editor.action(11)
@@ -276,7 +307,14 @@ struct EditorTests {
         precondition(editor.view(editor, stringForToolTip: tag, point: .zero, userData: nil) == "DSCF0001.JPG")
         let doc = editor.draft!
         let point = center(80)
-        drag(CGPoint(x: point.x - 120, y: point.y - 80), CGPoint(x: point.x + 120, y: point.y + 80))
+        let end = CGPoint(x: point.x + 120, y: point.y + 80)
+        mouse(.leftMouseDown, CGPoint(x: point.x - 120, y: point.y - 80))
+        mouse(.leftMouseDragged, point)
+        precondition(doc.dirty && editor.canUse(6) && editor.canUse(13))
+        let firstWidth = doc.revision.w
+        mouse(.leftMouseDragged, end)
+        precondition(doc.revision.w > firstWidth && editor.canUse(6))
+        mouse(.leftMouseUp, end)
         precondition(doc.dirty && doc.revision.w < doc.revision.iw / 2, "draw from inside the frame")
         click(2)
         precondition(!doc.dirty)
