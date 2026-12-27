@@ -78,7 +78,7 @@ tools. The MCP tools use the
 | `iris_preview` | Inspect the edited frame, original or dimmed crop overlay as JPEG. |
 | `iris_edit` | Try a proposal with `preview_only: true` or apply one undoable edit. Both return the result as JPEG. |
 | `iris_history` | Undo or redo one step on the current photo. This includes manual edits. |
-| `iris_view` | Set Crop or Adjust, guides, clean preview, detail zoom, Compare, its crop outline or the interface palette. |
+| `iris_view` | Switch between Crop, Adjust, Compare and Grid. Set guides, clean preview, detail zoom, matched framing, picks or palette. |
 | `iris_save` | Save a draft and optionally advance. Check `saved_as` and the JPEG `lossless` flag. |
 | `iris_restore` | Restore the archived original or retire the matching TIFF companion. |
 
@@ -94,9 +94,23 @@ Pass `tide`, `blue_hour`, `iris`, `pollen` or `ember` as `palette` in
 `iris_view` to change the remembered accent when asked. A palette-only
 change keeps the draft, selection and zoom intact.
 
-Set `compare: true` in `iris_view` to see the camera original beside the
-current draft. Set `compare_outline: false` to hide the crop outline on
-the original pane. Both values are reported in `iris_state`.
+Pass `view` to `iris_view` with `crop`, `adjust`, `compare` or `grid`. Read
+`view` in the reply for the active workspace. The legacy `panel` reports
+the last editing panel. Existing callers can still send `panel` and
+`compare` together. Omit both when sending `view`.
+
+Compare shows all current edits against the original, including adjustments
+to saturation and exposure. Use `compare_outline: false` to hide the crop
+outline. When `can_match_crop` is true, use `match_crop: true` to give
+both panes identical framing for judging light and color. Set it to false
+to see the full camera original again. These options never edit pixels.
+
+In Grid, use `picks_only: true` to filter to starred photos. Check
+`picks_only` in the response. With no known picks Grid shows All. If
+`loading_picks` is true, check again after the archive scan. The highlighted
+tile (`grid_index`, `grid_filename`) can differ from the selected photo
+(`index`, `filename`). Use `iris_select` to change the agent’s target.
+Switching views alone never adopts a browsing cursor.
 
 For crops, measure `[left, top, width, height]` on the clean edited
 preview, using fractions from 0 to 1 with the origin at top left.

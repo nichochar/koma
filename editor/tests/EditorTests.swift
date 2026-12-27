@@ -306,6 +306,28 @@ struct EditorTests {
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         precondition(editor.view(editor, stringForToolTip: tag, point: .zero, userData: nil) == "DSCF0001.JPG")
         let doc = editor.draft!
+        // Exercise the real window's hit testing. Grid must neither cover
+        // the toolbar nor take the selection along when dismissed.
+        let generation = doc.generation
+        click(11)
+        click(15)
+        click(15)
+        precondition(editor.workspace == .compare && editor.lastPanel == .adjust)
+        key(9, "v")
+        precondition(editor.workspace == .adjust)
+        key(5, "g")
+        precondition(editor.workspace == .grid && window.firstResponder === editor.reviewGrid)
+        precondition(editor.reviewGrid?.clipsToBounds == true)
+        key(124, "\u{f703}")
+        precondition(editor.reviewGrid?.selectedIndex == 1)
+        key(53, "\u{1b}")
+        precondition(editor.workspace == .adjust && editor.index == 0)
+        click(18)
+        precondition(editor.workspace == .grid)
+        click(10)
+        precondition(editor.workspace == .crop && window.firstResponder === editor)
+        precondition(editor.draft === doc && doc.generation == generation)
+        ready()
         let point = center(80)
         let end = CGPoint(x: point.x + 120, y: point.y + 80)
         mouse(.leftMouseDown, CGPoint(x: point.x - 120, y: point.y - 80))

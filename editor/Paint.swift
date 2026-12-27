@@ -58,7 +58,17 @@ private let inter: CGFont? = {
     return CGFont(file)
 }()
 
+private var fonts: [LabelStyle: NSFont] = [:]
+
 func uiFont(_ role: TypeRole, digits: Bool = false) -> NSFont {
+    let key = LabelStyle(role: role, alignment: .left, mono: digits)
+    if let cached = fonts[key] { return cached }
+    let font = makeFont(role, digits: digits)
+    fonts[key] = font
+    return font
+}
+
+private func makeFont(_ role: TypeRole, digits: Bool) -> NSFont {
     let face = iris_face(role.rawValue)
     guard let inter else {
         return digits ? .monospacedDigitSystemFont(ofSize: face.size, weight: .regular)
@@ -139,18 +149,48 @@ func surface(_ rect: CGRect, _ kind: Component, enabled: Bool = true, selected: 
     return tint(style.text)
 }
 
-func iconTitle(_ icon: String, _ title: String, _ rect: CGRect, _ shade: NSColor, compact: Bool = false) {
-    let role: TypeRole = compact ? .caption : .control
-    let gap: CGFloat = 6
-    let symbolWidth: CGFloat = compact ? 12 : 14
-    let width = ceil((title as NSString).size(withAttributes: [.font: chromeFonts[role]!]).width)
-    let x = (rect.midX - (width + gap + symbolWidth) / 2).rounded()
-    symbol(icon, CGPoint(x: x + symbolWidth / 2, y: rect.midY), symbolWidth - 1, shade)
-    textLabel(title, CGRect(x: x + symbolWidth + gap, y: rect.minY, width: width + 2, height: rect.height),
-              role, shade)
+// Only fixed control text enters this cache. File names and counts vary
+// with the shoot and must never accumulate here.
+private struct ControlLabel: Hashable {
+    let title: String
+    let role: TypeRole
+}
+private var labelWidths = [ControlLabel: CGFloat]()
+
+func chromeWidth(_ title: String, _ role: TypeRole = .control) -> CGFloat {
+    ceil((title as NSString).size(withAttributes: [.font: uiFont(role),
+        .kern: iris_face(role.rawValue).tracking]).width)
 }
 
-private let chromeFonts: [TypeRole: NSFont] = [.caption: uiFont(.caption), .control: uiFont(.control)]
+private func labelWidth(_ title: String, _ role: TypeRole) -> CGFloat {
+    let key = ControlLabel(title: title, role: role)
+    if let cached = labelWidths[key] { return cached }
+    let width = chromeWidth(title, role)
+    labelWidths[key] = width
+    return width
+}
+
+// A button has one group of content, with symmetric padding. Hover, press
+// and selection affect only the surface, never the label measurement.
+func iconTitle(_ icon: String?, _ title: String, _ rect: CGRect, _ shade: NSColor,
+               compact: Bool = false, accessory: String? = nil) {
+    let role: TypeRole = compact ? .caption : .control
+    let suffix = accessory.map { labelWidth($0, .caption) } ?? 0
+    let pack = iris_content(rect.width, labelWidth(title, role), icon != nil, suffix)
+    if let icon {
+        symbol(icon, CGPoint(x: rect.minX + pack.icon, y: rect.midY), compact ? 11 : 13, shade)
+    }
+    textLabel(title, CGRect(x: rect.minX + pack.text, y: rect.minY, width: pack.width, height: rect.height),
+              role, shade)
+    if let accessory {
+        textLabel(accessory, rect.left(pack.suffix), .caption, shade.withAlphaComponent(0.8))
+    }
+}
+
+private let tabs: [Int32: (icon: String, title: String)] = [
+    10: ("crop", "Crop"), 11: ("slider.horizontal.3", "Adjust"),
+    15: ("rectangle.split.2x1", "Compare"), 18: ("square.grid.2x2", "Grid"),
+]
 
 private struct SymbolStyle: Hashable {
     let name: String
@@ -419,11 +459,12 @@ extension Editor: NSViewToolTipOwner {
     }
 
     func layoutItems() {
+        let outline: Int32 = comparing ? (hasCompareOutline ? 1 : 0) + (canMatchCrop ? 2 : 0) : 0
         let s = iris_Screen(
-            width: bounds.width, height: bounds.height, mode: mode, grid: grid,
+            width: bounds.width, height: bounds.height, mode: workspace.rawValue, outline: outline,
             count: Int32(files.count), index: Int32(index), first: first,
-            focus: comparing ? (focus ? 3 : 2) : (focus ? 1 : 0))
-        if let a = scene, a.width == s.width, a.height == s.height, a.mode == mode, a.grid == grid,
+            focus: focus ? 1 : 0)
+        if let a = scene, a.width == s.width, a.height == s.height, a.mode == s.mode, a.outline == s.outline,
             a.count == s.count, a.index == s.index, a.first == s.first, a.focus == s.focus
         {
             return
@@ -434,8 +475,7 @@ extension Editor: NSViewToolTipOwner {
             items.append(contentsOf: repeatElement(iris_Item(), count: capacity - items.count))
         }
         var native = s
-        let count = comparing && !files.isEmpty
-            ? iris_review_layout(&native, &items, capacity) : iris_layout(&native, &items, capacity)
+        let count = iris_layout(&native, &items, capacity)
         items.removeLast(capacity - Int(count))
         scene = s
         removeAllToolTips()
@@ -452,7 +492,11 @@ extension Editor: NSViewToolTipOwner {
         // Preserve antialiasing without thickening small white text on charcoal.
         NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
         layoutItems()
-        for t in items where dirty.intersects(t.rect.insetBy(dx: -5, dy: -5)) {
+        for t in items {
+            // The canvas and backdrops draw only within their bounds.
+            // A toolbar repaint can touch the edge without repainting a photo.
+            let bounded = t.kind == 0 || t.kind == 4
+            guard dirty.intersects(bounded ? t.rect : t.rect.insetBy(dx: -5, dy: -5)) else { continue }
             let r = t.rect
             let hot = hover == t.id
             switch t.kind {
@@ -462,9 +506,10 @@ extension Editor: NSViewToolTipOwner {
             case 3: box(r, rule)
             case 4: picture(t)
             case 5:
-                let on = t.id == 10 + mode
-                let shade = surface(r, .segment, selected: on, hot: hot, down: pressedControl == t.id)
-                iconTitle(t.id == 10 ? "crop" : "slider.horizontal.3", t.id == 10 ? "Crop" : "Adjust", r, shade)
+                guard let tab = tabs[t.id] else { continue }
+                let shade = surface(r, .segment, enabled: canUse(t.id), selected: t.id == workspace.command,
+                                    hot: hot, down: pressedControl == t.id)
+                iconTitle(t.value == 1 ? tab.icon : nil, tab.title, r, shade)
             case 6, 8:
                 let ratio = t.kind == 6
                 let selected = Int32(t.value) == (ratio ? (draft?.revision.lock ?? 0) : grid)
@@ -485,10 +530,11 @@ extension Editor: NSViewToolTipOwner {
             case 10: frame(t, hot: hot)
             case 11: chart(histogram, r)
             case 12: status(r)
+            case 13: surface(r, .track)
             default: paintCompareItem(t, hot: hot)
             }
         }
-        if let notice {
+        if reviewGrid == nil, let notice {
             let w = min(460, Double(notice.count) * 7.5 + 38)
             let rect = CGRect(x: (bounds.width - w) / 2, y: 74, width: w, height: 36)
             guard dirty.intersects(rect.insetBy(dx: -1, dy: -1)) else { return }
@@ -570,10 +616,11 @@ extension Editor: NSViewToolTipOwner {
             textLabel("Guides", r, .heading, ink)
             textLabel(["Thirds", "Golden ratio", "Fine grid", "Off"][Int(grid)], r, .caption, muted, .right)
         case 4:
-            textLabel(current?.lastPathComponent ?? "", r.offsetBy(dx: 0, dy: -8), .heading, ink, .center)
-            textLabel(
-                "\(index+1)  /  \(files.count)", r.offsetBy(dx: 0, dy: 10), .caption, muted, .center,
-                mono: true)
+            let count = "\(index + 1) / \(files.count)"
+            let available = max(0, r.width - min(r.width / 2, chromeWidth(count, .caption) + 22))
+            let name = CGRect(x: r.minX, y: r.minY - 4, width: available, height: r.height)
+            textLabel(current?.lastPathComponent ?? "", name, .heading, ink)
+            textLabel(count, r.left(available + 8).offsetBy(dx: 0, dy: -4), .caption, muted, .right, mono: true)
         case 6:
             drawKomaMark(in: CGRect(x: r.midX - 22, y: r.minY - 10, width: 44, height: 44), accent: accent)
             textLabel("Open a shoot", r.offsetBy(dx: 0, dy: 12), .title, ink, .center)
@@ -587,21 +634,18 @@ extension Editor: NSViewToolTipOwner {
     private func button(_ t: iris_Item, hot: Bool) {
         let r = t.rect
         let enabled = canUse(t.id)
-        let primary = t.id == 6 || (t.id == 1 && t.value == 1)
-        let kind: Component = primary ? .primary : (31...33).contains(t.id) ? .button : .quiet
+        let primary = t.id == 6 || t.id == 9
+        let kind: Component = primary ? .primary : (t.id == 17 || (31...33).contains(t.id)) ? .button : .quiet
         let tint = surface(r, kind, enabled: enabled, selected: t.id == 31 && horizon,
                            hot: hot, down: pressedControl == t.id)
         switch t.id {
+        case 9: textLabel("Choose folder", r, .control, tint, .center)
         case 1:
-            if t.value == 1 {
-                textLabel("Choose folder", r, .control, tint, .center)
-            } else {
-                symbol("folder", CGPoint(x: r.minX + 15, y: r.midY), 15, muted)
-                if r.width >= 138 {
-                    textLabel(folder?.lastPathComponent ?? "Open folder", r.left(34).right(24), .control, ink)
-                }
-                symbol("chevron.down", CGPoint(x: r.maxX - 12, y: r.midY), 10, muted)
-            }
+            let pack = iris_content(r.width, r.width, true, 12)
+            symbol("folder", CGPoint(x: r.minX + pack.icon, y: r.midY), 15, muted)
+            textLabel(folder?.lastPathComponent ?? "Open folder",
+                      CGRect(x: r.minX + pack.text, y: r.minY, width: pack.width, height: r.height), .control, ink)
+            symbol("chevron.down", CGPoint(x: r.minX + pack.suffix + 6, y: r.midY), 10, muted)
         case 2, 3, 4, 5, 7, 8, 12:
             let name: [Int32: String] = [
                 2: "arrow.uturn.backward", 3: "arrow.uturn.forward", 4: "eye",
@@ -610,20 +654,13 @@ extension Editor: NSViewToolTipOwner {
             ]
             symbol(name[t.id]!, r.center, t.id == 12 ? 13 : 16, t.id == 4 && before ? accent : tint)
         case 6:
-            let isSaved = draft?.record.edit != nil && draft?.dirty == false
+            let isSaved = reviewGrid == nil && draft?.record.edit != nil && draft?.dirty == false
             let text = saving ? "Saving…" : isSaved ? "Saved" : "Save edit"
-            let fg = tint
-            textLabel(text, r.right(saving ? 0 : 24), .control, fg, .center)
-            if !saving {
-                textLabel(isSaved ? "✓" : "⌘S", r.left(77), .caption, fg.withAlphaComponent(0.8))
-            }
-        case 15:
-            iconTitle("rectangle.split.2x1", "Compare", r, tint)
-        case 13:
-            symbol("arrow.counterclockwise", CGPoint(x: r.minX + 13, y: r.midY), 12, tint)
-            textLabel(mode == 0 ? "Reset crop" : "Reset color", r.left(26), .control, tint)
-        case 14:
-            textLabel("Restore original", r.right(6), .control, tint, .right)
+            let key = saving || t.value == 0 ? nil : (isSaved ? "✓" : "⌘S")
+            iconTitle(nil, text, r, tint, accessory: key)
+        case 17: iconTitle(nil, "Save all…", r, tint)
+        case 13: iconTitle("arrow.counterclockwise", mode == 0 ? "Reset crop" : "Reset color", r, tint)
+        case 14: iconTitle(nil, "Restore original", r, tint)
         case 32, 33:
             symbol(t.id == 32 ? "rotate.left" : "rotate.right", r.center, 14, tint)
         case 31:
@@ -721,7 +758,7 @@ extension Editor: NSViewToolTipOwner {
     private func slider(_ t: iris_Item, hot: Bool) {
         let r = t.rect
         let n = draft?.revision.number(t.id) ?? 0
-        let title = ["Exposure", "Contrast", "Highlights", "Shadows", "Warmth", "Saturation"][Int(t.value)]
+        let title = iris_Recipe.toneLabels[Int(t.value)]
         let value = n == 0 ? "0" : String(format: t.id == 50 ? "%+.2f" : "%+.0f", n)
         let text = CGRect(x: r.minX, y: r.minY + r.height * 0.08, width: r.width, height: 19)
         textLabel(title, text, .label, ink)

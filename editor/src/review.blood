@@ -1,49 +1,41 @@
 namespace iris
 
-@export("iris_review_layout")
-pub fn review_layout(s: Screen, mut out: [Item]) -> i32 {
-    let n: u64 = 0
+priv fn review_layout(s: Screen, mut out: [Item], mut n: u64) {
     let w = s.width
     let h = s.height
-    let solo = s.focus == 3
+    let solo = s.focus != 0
     let footer = h - 30.0
     let strip = if h < 740.0 { 74.0 } else { 82.0 }
     let bottom = footer - strip
-    let top = if solo { footer } else { bottom - 80.0 }
+    let details = 94.0
+    let top = if solo { footer } else { bottom - details }
     let caption = top - 33.0
     let margin = if w < 1100.0 { 24.0 } else { 32.0 }
-    let controls = w / 2.0 - 159.0
-
-    place_item(mut out, mut n, 0, 0, 0.0, 0.0, w, h, 0.0)
-    place_item(mut out, mut n, 0, 0, 0.0, 0.0, w, 60.0, 1.0)
-    place_item(mut out, mut n, 0, 2, 86.0, 0.0, 102.0, 60.0, 0.0)
-    place_item(mut out, mut n, 0, 3, 188.0, 18.0, 1.0, 24.0, 0.0)
-    place_item(mut out, mut n, 1, 1, 196.0, 14.0, (controls - 208.0).min(214.0), CONTROL, 0.0)
-    place_item(mut out, mut n, 0, 13, controls, 14.0, 318.0, CONTROL, 0.0)
-    place_item(mut out, mut n, 15, 14, controls + 3.0, 16.0, 92.0, SEGMENT, 0.0)
-    place_item(mut out, mut n, 10, 14, controls + 95.0, 16.0, 68.0, SEGMENT, 0.0)
-    place_item(mut out, mut n, 11, 14, controls + 163.0, 16.0, 82.0, SEGMENT, 0.0)
-    place_item(mut out, mut n, 18, 14, controls + 245.0, 16.0, 70.0, SEGMENT, 0.0)
-    place_item(mut out, mut n, 5, 1, w - 262.0, 14.0, CONTROL, CONTROL, 0.0)
-    place_item(mut out, mut n, 17, 14, w - 221.0, 14.0, 82.0, CONTROL, 0.0)
-    place_item(mut out, mut n, 6, 1, w - 132.0, 14.0, 112.0, CONTROL, 0.0)
-    place_item(mut out, mut n, 0, 3, 0.0, 59.0, w, 1.0, 0.0)
-
     let pane = if solo { w - margin * 2.0 } else { w / 2.0 - 1.5 * margin }
     let px = if solo { margin } else { w / 2.0 + margin / 2.0 }
     let ph = (caption - 77.0).max(1.0)
     if !solo {
         place_item(mut out, mut n, 19, 15, margin, 77.0, pane, ph, 1.0)
-        place_item(mut out, mut n, 0, 16, margin, caption, pane, 32.0, 1.0)
-        place_item(mut out, mut n, 16, 14, margin + pane / 2.0 + 59.0, caption + 4.0, 78.0, 24.0, 0.0)
+        let both = s.outline == 3
+        let outline = s.outline == 1 || both
+        let match_crop = s.outline == 2 || both
+        let center = margin + pane / 2.0
+        let offset = if both { 110.0 } else if s.outline != 0 { 50.0 } else { 0.0 }
+        let first = center + 43.0 - (if both { 60.0 } else { 0.0 })
+        place_item(mut out, mut n, 0, 16, center - offset - 88.0, caption, 176.0, CONTROL, 1.0)
+        if outline { place_item(mut out, mut n, 16, 14, first, caption + 2.0, 92.0, SEGMENT, 0.0) }
+        if match_crop {
+            let x = first + (if both { 96.0 } else { 0.0 })
+            place_item(mut out, mut n, 34, 14, x, caption + 2.0, 116.0, SEGMENT, 0.0)
+        }
     }
     place_item(mut out, mut n, 29, 15, px, 77.0, pane, ph, 0.0)
     place_item(mut out, mut n, 0, 16, px, caption, pane, 32.0, 0.0)
     if !solo {
         place_item(mut out, mut n, 0, 3, 0.0, top, w, 1.0, 0.0)
-        place_item(mut out, mut n, 0, 17, 0.0, top, w, 80.0, 0.0)
-        place_item(mut out, mut n, 7, 1, w - 150.0, top + 23.0, 32.0, 34.0, 0.0)
-        place_item(mut out, mut n, 8, 1, w - 48.0, top + 23.0, 32.0, 34.0, 0.0)
+        place_item(mut out, mut n, 0, 17, 0.0, top, w, details, 0.0)
+        place_item(mut out, mut n, 7, 1, w - 150.0, top + (details - CONTROL) / 2.0, CONTROL, CONTROL, 0.0)
+        place_item(mut out, mut n, 8, 1, w - 48.0, top + (details - CONTROL) / 2.0, CONTROL, CONTROL, 0.0)
         place_item(mut out, mut n, 0, 0, 0.0, bottom, w, strip, 1.0)
         place_item(mut out, mut n, 0, 3, 0.0, bottom, w, 1.0, 0.0)
         let frames = std.num.min(s.count, std.num.max(1, ((w - 100.0) / 92.0).floor().to_i32()))
@@ -58,7 +50,6 @@ pub fn review_layout(s: Screen, mut out: [Item]) -> i32 {
     place_item(mut out, mut n, 0, 0, 0.0, footer, w, 30.0, 1.0)
     place_item(mut out, mut n, 0, 3, 0.0, footer, w, 1.0, 0.0)
     place_item(mut out, mut n, 0, 18, 0.0, footer, w, 30.0, 0.0)
-    n.to_i32()
 }
 
 @repr(C) @derive(Copy)
@@ -101,59 +92,23 @@ pub fn review_outline(r: Recipe, p: ReviewPhoto) -> ReviewOutline {
     ReviewOutline { ax, ay, bx, by, cx: bx + dx - ax, cy: by + dy - ay, dx, dy }
 }
 
-@repr(C) @derive(Copy)
-pub struct ReviewGrid {
-    columns: i32, count: i32, dx: f64, dy: f64, height: f64
-}
-
-@export("iris_review_grid")
-pub fn review_grid(width: f64, height: f64, count: i32) -> ReviewGrid {
-    let columns = std.num.max(2, ((width - 28.0) / 265.0).floor().to_i32())
-    let dx = ((width - 28.0) / columns.to_f64()).floor().max(24.0)
-    let dy = ((dx - 24.0) * 0.72).floor() + 52.0
-    let rows = if count > 0 { (count - 1) / columns + 1 } else { 0 }
-    ReviewGrid { columns, count, dx, dy, height: (rows.to_f64() * dy + 24.0).max(height) }
-}
-
-@export("iris_review_tile")
-pub fn review_tile(g: ReviewGrid, i: i32) -> Item {
-    Item { id: i, kind: 0, x: 20.0 + (i % g.columns).to_f64() * g.dx,
-        y: 17.0 + (i / g.columns).to_f64() * g.dy, w: g.dx - 12.0, h: g.dy - 12.0, value: 0.0 }
-}
-
-// Direct lookup avoids scanning the entire shoot on every mouse click.
-@export("iris_review_hit")
-pub fn review_hit(g: ReviewGrid, x: f64, y: f64) -> i32 {
-    if x < 20.0 || y < 17.0 || x >= 20.0 + g.dx * g.columns.to_f64() || y >= g.height { return -1 }
-    let column = ((x - 20.0) / g.dx).floor().to_i32()
-    let row = ((y - 17.0) / g.dy).floor().to_i32()
-    if row > g.count / g.columns { return -1 }
-    let i = row * g.columns + column
-    if i >= g.count { return -1 }
-    let tile = review_tile(g, i)
-    if x < tile.x + tile.w && y < tile.y + tile.h { i } else { -1 }
-}
-
-@export("iris_review_row")
-pub fn review_row(g: ReviewGrid, y: f64, end: bool) -> i32 {
-    let row = ((y - 17.0) / g.dy).max(0.0).floor().to_i32()
-    let edge = if end { row + 1 } else { row }
-    if edge > g.count / g.columns { return g.count }
-    edge * g.columns
-}
-
 test "compare emits the active pane and thumbnails directly" {
-    let screen = Screen { width: 1020.0, height: 700.0, mode: 0, grid: 0, count: 30, index: 9, first: 4, focus: 2 }
+    let screen = Screen { width: 1020.0, height: 700.0, mode: 2, outline: 3, count: 30, index: 9, first: 4, focus: 0 }
     let empty = Item { id: 0, kind: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, value: 0.0 }
     let buffer: [Item; 48] = [empty; 48]
-    assert review_layout(screen, mut buffer) == 38
+    assert layout(screen, mut buffer) < 48
     assert hit(buffer, 200.0, 140.0) == 19 && hit(buffer, 750.0, 140.0) == 29
     assert hit(buffer, 64.0, 632.0) == 104
-    screen.focus = 3
-    assert review_layout(screen, mut buffer) == 19
-    assert buffer[14].id == 29 && buffer[14].w == 972.0
+    screen.focus = 1
+    let size = layout(screen, mut buffer)
+    let found = false
+    for i in 0..size.to_u64() {
+        if buffer[i].id == 29 && buffer[i].w == 972.0 { found = true }
+        assert buffer[i].id != 19 && buffer[i].id < 100
+    }
+    assert found
     let short: [Item; 1] = [empty]
-    assert review_layout(screen, mut short) == 1
+    assert layout(screen, mut short) == 1
 }
 
 test "compare projects a rotated crop onto the unrotated frame" {
@@ -166,14 +121,4 @@ test "compare projects a rotated crop onto the unrotated frame" {
     assert (quad.cx - 230.0).abs() < 0.001 && (quad.cy - 150.0).abs() < 0.001
     let result = review_photo(r, 50.0, 70.0, 300.0, 450.0, false)
     assert result.cx == 350.0 && result.cy == 430.0 && result.iw == 1200.0
-}
-
-test "grid skips gaps and unused cells in the final row" {
-    let g = review_grid(900.0, 500.0, 5)
-    assert g.columns == 3 && review_hit(g, 21.0, 20.0) == 0
-    assert review_hit(g, 20.0 + g.dx - 5.0, 20.0) == -1
-    assert review_hit(g, 20.0 + g.dx, 18.0 + g.dy) == 4
-    assert review_hit(g, 20.0 + g.dx * 2.0, 18.0 + g.dy) == -1
-    assert review_row(g, 0.0, false) == 0 && review_row(g, g.height, true) == 5
-    assert review_hit(review_grid(900.0, 500.0, 0), 21.0, 20.0) == -1
 }

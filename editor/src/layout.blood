@@ -7,7 +7,7 @@ pub struct Screen {
     width: f64
     height: f64
     mode: i32
-    grid: i32
+    outline: i32
     count: i32
     index: i32
     first: i32
@@ -40,15 +40,14 @@ priv fn place_item(mut out: [Item], mut n: u64, id: i32, kind: i32,
 priv fn inspector(s: Screen, mut items: [Item], mut n: u64, panel: f64, top: f64, bottom: f64) {
     let left = panel + INSET
     let span = s.width - left - INSET
-    let half = (span - 4.0) / 2.0
     let h = bottom - top
     let compact = h < 540.0
     let track = top + 16.0
     place_item(mut items, mut n, 0, 0, panel, top, s.width - panel, h, 1.0)
     place_item(mut items, mut n, 0, 3, panel, top, 1.0, h, 0.0)
-    place_item(mut items, mut n, 0, 13, left, track, span, CONTROL, 0.0)
-    place_item(mut items, mut n, 10, 5, left + 2.0, track + 2.0, half, SEGMENT, 0.0)
-    place_item(mut items, mut n, 11, 5, left + half + 2.0, track + 2.0, half, SEGMENT, 1.0)
+    // File identity occupies the same local row in both editing views.
+    place_item(mut items, mut n, 0, 2, left, track, span, CONTROL, 4.0)
+    place_item(mut items, mut n, 0, 3, left, track + CONTROL, span, 1.0, 0.0)
     let foot = bottom - (if compact { 52.0 } else { 56.0 })
     let y = track + CONTROL
     let space = foot - y
@@ -92,8 +91,11 @@ priv fn inspector(s: Screen, mut items: [Item], mut n: u64, panel: f64, top: f64
         }
     }
     place_item(mut items, mut n, 0, 3, left, foot, span, 1.0, 0.0)
-    place_item(mut items, mut n, 13, 1, left - 6.0, foot + (bottom - foot) / 2.0 - 15.0, 107.0, 30.0, 0.0)
-    place_item(mut items, mut n, 14, 1, left + span - 103.0, foot + (bottom - foot) / 2.0 - 15.0, 110.0, 30.0, 0.0)
+    let reset = 72.0 + ICON + GAP + 2.0 * PAD
+    let restore = 98.0 + 2.0 * PAD
+    let row = foot + (bottom - foot - CONTROL) / 2.0
+    place_item(mut items, mut n, 13, 1, left - PAD, row, reset, CONTROL, 0.0)
+    place_item(mut items, mut n, 14, 1, left + span + PAD - restore, row, restore, CONTROL, 0.0)
 }
 
 priv fn strip_width(w: f64) -> i32 { std.num.max(((w - 100.0) / 92.0).floor().to_i32(), 1) }
@@ -102,6 +104,49 @@ priv fn strip_width(w: f64) -> i32 { std.num.max(((w - 100.0) / 92.0).floor().to
 pub fn first_visible(width: f64, first: i32, index: i32, count: i32) -> i32 {
     let n = strip_width(width)
     std.num.max(0, std.num.min(count - n, std.num.max(std.num.min(first, index), index - n + 1)))
+}
+
+// Three fixed groups. Their positions depend on the window width only.
+// Remove decorative glyphs before taking space from labels or hit targets.
+priv fn toolbar(w: f64, mut items: [Item], mut n: u64) {
+    let compact = w < 1120.0
+    let crop = span(36.0, !compact)
+    let adjust = span(46.0, !compact)
+    let compare = span(62.0, !compact)
+    let grid = span(32.0, !compact)
+    let track = crop + adjust + compare + grid + 4.0
+    let save = span(if compact { 60.0 } else { 90.0 }, false)
+    let all = span(62.0, false)
+    let save_x = w - INSET - save
+    let all_x = save_x - GAP - all
+    let focus_x = all_x - 10.0 - CONTROL
+    let eye_x = focus_x - CONTROL - 2.0
+    let redo_x = eye_x - 12.0 - CONTROL
+    let undo_x = redo_x - 2.0 - CONTROL
+    let start = ((w - track) / 2.0).floor().min(undo_x - 12.0 - track)
+    let y = (HEADER - CONTROL) / 2.0
+    let tab = (HEADER - SEGMENT) / 2.0
+    let folder = 180.0
+    let fw = (start - folder - 12.0).min(212.0)
+    place_item(mut items, mut n, 0, 0, 0.0, 0.0, w, HEADER, 1.0)
+    place_item(mut items, mut n, 0, 2, 86.0, 0.0, 84.0, HEADER, 0.0)
+    place_item(mut items, mut n, 0, 3, 174.0, 19.0, 1.0, 22.0, 0.0)
+    place_item(mut items, mut n, 1, 1, folder, y, fw, CONTROL, 0.0)
+    place_item(mut items, mut n, 0, 13, start, y, track, CONTROL, 0.0)
+    let x = start + 2.0
+    let icons = if compact { 0.0 } else { 1.0 }
+    place_item(mut items, mut n, 10, 5, x, tab, crop, SEGMENT, icons)
+    place_item(mut items, mut n, 11, 5, x + crop, tab, adjust, SEGMENT, icons)
+    place_item(mut items, mut n, 15, 5, x + crop + adjust, tab, compare, SEGMENT, icons)
+    place_item(mut items, mut n, 18, 5, x + crop + adjust + compare, tab, grid, SEGMENT, icons)
+    place_item(mut items, mut n, 2, 1, undo_x, y, CONTROL, CONTROL, 0.0)
+    place_item(mut items, mut n, 3, 1, redo_x, y, CONTROL, CONTROL, 0.0)
+    place_item(mut items, mut n, 0, 3, eye_x - 6.0, 19.0, 1.0, 22.0, 0.0)
+    place_item(mut items, mut n, 4, 1, eye_x, y, CONTROL, CONTROL, 0.0)
+    place_item(mut items, mut n, 5, 1, focus_x, y, CONTROL, CONTROL, 0.0)
+    place_item(mut items, mut n, 17, 1, all_x, y, all, CONTROL, 0.0)
+    place_item(mut items, mut n, 6, 1, save_x, y, save, CONTROL, icons)
+    place_item(mut items, mut n, 0, 3, 0.0, HEADER - 1.0, w, 1.0, 0.0)
 }
 
 @export("iris_layout")
@@ -113,23 +158,13 @@ pub fn layout(s: Screen, mut out: [Item]) -> i32 {
     let bottom = h - (if h < 740.0 { 84.0 } else { 92.0 })
     let panel = if s.focus != 0 { w } else { w - (w * 0.23).round().min(304.0).max(272.0) }
     place_item(mut out, mut count, 0, 0, 0.0, 0.0, w, h, 0.0)
-    place_item(mut out, mut count, 0, 0, 0.0, 0.0, w, top, 1.0)
-    place_item(mut out, mut count, 0, 2, 86.0, 0.0, 102.0, top, 0.0)
-    place_item(mut out, mut count, 0, 3, 188.0, 18.0, 1.0, 24.0, 0.0)
-    place_item(mut out, mut count, 1, 1, 196.0, 14.0, (w * 0.5 - 302.0).min(214.0), CONTROL, 0.0)
-    place_item(mut out, mut count, 0, 3, 0.0, top - 1.0, w, 1.0, 0.0)
+    toolbar(w, mut out, mut count)
     if s.count == 0 {
         place_item(mut out, mut count, 0, 2, w / 2.0 - 220.0, h / 2.0 - 105.0, 440.0, 110.0, 6.0)
-        place_item(mut out, mut count, 1, 1, w / 2.0 - 79.0, h / 2.0 + 34.0, 158.0, 42.0, 1.0)
-    } else {
-        place_item(mut out, mut count, 0, 2, w / 2.0 - 79.0, 0.0, 158.0, top, 4.0)
-        place_item(mut out, mut count, 2, 1, w - 385.0, 14.0, CONTROL, CONTROL, 0.0)
-        place_item(mut out, mut count, 3, 1, w - 350.0, 14.0, CONTROL, CONTROL, 0.0)
-        place_item(mut out, mut count, 0, 3, w - 309.0, 19.0, 1.0, 22.0, 0.0)
-        place_item(mut out, mut count, 4, 1, w - 302.0, 14.0, 36.0, CONTROL, 0.0)
-        place_item(mut out, mut count, 15, 1, w - 265.0, 14.0, 84.0, CONTROL, 0.0)
-        place_item(mut out, mut count, 5, 1, w - 177.0, 14.0, 36.0, CONTROL, 0.0)
-        place_item(mut out, mut count, 6, 1, w - 132.0, 14.0, 112.0, CONTROL, 0.0)
+        place_item(mut out, mut count, 9, 1, w / 2.0 - 79.0, h / 2.0 + 34.0, 158.0, 42.0, 1.0)
+    } else if s.mode == 2 {
+        review_layout(s, mut out, mut count)
+    } else if s.mode != 3 {
         let end = if s.focus != 0 { h } else { bottom }
         place_item(mut out, mut count, 80, 4, 0.0, top, panel, end - top - 38.0, 0.0)
         place_item(mut out, mut count, 0, 12, 20.0, end - 38.0, panel - 40.0, 38.0, 0.0)

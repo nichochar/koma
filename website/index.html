@@ -7,11 +7,11 @@
 <meta name="description" content="Let your agent crop a shoot. Review every draft, adjust it by hand, and keep your originals. A free, open-source photo editor for Apple silicon.">
 <meta property="og:title" content="Koma — An agent-first photo editor for Mac">
 <meta property="og:description" content="One folder, one editor, and a first pass from your agent.">
-<meta property="og:image" content="https://getkoma.pages.dev/assets/koma-compare.jpg">
+<meta property="og:image" content="https://getkoma.pages.dev/assets/koma-compare.jpg?v=1.5.0">
 <link rel="icon" href="/assets/koma.png">
 <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
-<script defer src="/site.js"></script>
+<script defer src="/site.js?v=1.5.0"></script>
 </head>
 <body>
 <header class="wrap">
@@ -31,7 +31,7 @@
     <h1>Give your agent<br>the <em>first pass.</em></h1>
     <p>Open a shoot. Ask for a crop on each photo. See what changed and why, then make the final call in Koma.</p>
     <div class="actions">
-      <a class="button" href="/download/v1.4.1/Koma-macOS-arm64.zip">
+      <a class="button" href="/download/v1.5.0/Koma-macOS-arm64.zip">
         <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 15v3h14v-3"/></svg>Download for Mac
       </a>
       <a href="#setup" class="link">Install guide ↓</a>
@@ -62,13 +62,14 @@
     <div class="kicker small">Inside Koma</div>
     <div class="strip"><h2>One shared <em>draft.</em></h2>
       <div class="modes" id="tools" role="group" aria-label="Editor screenshots">
-        <button aria-pressed="true" data-tool="compare">Compare</button>
         <button aria-pressed="false" data-tool="crop">Crop</button>
         <button aria-pressed="false" data-tool="adjust">Adjust</button>
+        <button aria-pressed="true" data-tool="compare">Compare</button>
+        <button aria-pressed="false" data-tool="grid">Grid</button>
       </div>
     </div>
-    <p class="summary" aria-live="polite" id="description">Press V to compare the draft and original. Read the note, then press G and choose Picks to see the stars.</p>
-    <a class="screen" href="/assets/koma-compare.jpg"><img width="2512" height="1636" id="screenshot" loading="lazy" src="/assets/koma-compare.jpg" alt="Koma Compare view with a lighthouse, a crop outline and an agent note"></a>
+    <p class="summary" aria-live="polite" id="description">Press V to compare every edit with the original. If both framing and color changed, press M to see the same crop on both sides.</p>
+    <a class="screen" href="/assets/koma-compare.jpg?v=1.5.0"><img width="2512" height="1636" id="screenshot" loading="lazy" src="/assets/koma-compare.jpg?v=1.5.0" alt="Koma Compare view with a lighthouse, a crop outline and an agent note"></a>
     <div class="under"><p><b>Open a folder.</b> Work directly on the photos you choose. Skip the catalog, import and export steps.</p>
     <p><b>Edit together.</b> Have your agent straighten, crop or adjust color. Change anything yourself. Undo works for both of you.</p>
     <p><b>Keep the original.</b> Save under the same name and keep the original in <code>.originals</code>. For RAW, WebP and JPEG XL, Koma saves a separate TIFF.</p></div>
@@ -78,12 +79,12 @@
   <div>
     <img src="/assets/koma.png" alt="" width="78" height="78" loading="lazy">
     <h2>Set up <em>Koma.</em></h2>
-    <p>Version 1.4.1 · Apple silicon · macOS 15+</p>
+    <p>Version 1.5.0 · Apple silicon · macOS 15+</p>
     <a class="link" href="https://github.com/nichochar/koma#build-from-source">Build from source ↗</a>
   </div>
   <div class="steps">
     <h3>01　Install the app</h3>
-    <p><a href="/download/v1.4.1/Koma-macOS-arm64.zip">Download the ZIP</a>, open it and drag Koma to Applications. The app is ad-hoc signed and hasn’t been notarized by Apple. If macOS blocks it, check the <a href="https://github.com/nichochar/koma/releases/download/v1.4.1/SHA256SUMS">checksums</a> and follow <a href="https://support.apple.com/en-us/102445">Apple’s first-open guide</a> only if you trust the download.</p>
+    <p><a href="/download/v1.5.0/Koma-macOS-arm64.zip">Download the ZIP</a>, open it and drag Koma to Applications. The app is ad-hoc signed and hasn’t been notarized by Apple. If macOS blocks it, check the <a href="https://github.com/nichochar/koma/releases/download/v1.5.0/SHA256SUMS">checksums</a> and follow <a href="https://support.apple.com/en-us/102445">Apple’s first-open guide</a> only if you trust the download.</p>
     <p>Press <strong>⌘O</strong> to open a local folder of photos. You can edit by hand offline.</p>
     <p>Edit single JPEG, PNG, TIFF, BMP, HEIC, HEIF, AVIF and JPEG 2000 (JP2) images in place. Koma saves edits to WebP, JPEG XL (JXL) and camera RAW files, including Fujifilm RAF, as separate TIFFs. Available formats and camera models depend on your version of macOS.</p>
     <h3>02　Connect a vision agent</h3>
@@ -91,7 +92,7 @@
     <div class="code"><code id="command">codex mcp add koma -- /Applications/Koma.app/<wbr>Contents/<wbr>MacOS/<wbr>koma-mcp mcp</code><button id="copy" aria-live="polite">Copy</button></div>
     <p>For other clients, open <strong>Agents → Connect an Agent</strong> in Koma. Choose <strong>Copy MCP command</strong> and add it to your client. <a href="https://github.com/nichochar/koma/blob/main/editor/Automation.md">All 12 tools ↗</a></p>
     <h3>03　Ask for a first pass</h3>
-    <p>For a repeatable review, <a href="/download/v1.4.1/koma-review.zip">download the Codex skill</a> and put the unzipped <code>koma-review</code> folder in <code>~/.agents/skills/</code>. Then start a new chat.</p>
+    <p>For a repeatable review, <a href="/download/v1.5.0/koma-review.zip">download the Codex skill</a> and put the unzipped <code>koma-review</code> folder in <code>~/.agents/skills/</code>. Then start a new chat.</p>
     <blockquote>“Crop each frame individually. Star the strongest ones and leave a short note explaining each edit. Show me the drafts in Compare.”</blockquote>
     <p>Koma starts in <strong>Drafts Only</strong>. You can pause access or allow saves from the Agents menu. Your agent may send previews, filenames and notes to its model provider.</p>
   </div>

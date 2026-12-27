@@ -154,6 +154,12 @@ struct Gesture {
     var fine: Bool
 }
 
+enum Workspace: Int32, CaseIterable {
+    case crop, adjust, compare, grid
+    var name: String { String(describing: self) }
+    var command: Int32 { [10, 11, 15, 18][Int(rawValue)] }
+}
+
 final class Editor: NSView, NSWindowDelegate {
     let instanceID = UUID().uuidString
     var folder: URL?
@@ -164,12 +170,24 @@ final class Editor: NSView, NSWindowDelegate {
     var recordsWithEdits = Set<URL>()
     var current: URL? { files.indices.contains(index) ? files[index] : nil }
     var draft: Draft? { current.flatMap { drafts[$0] } }
-    var mode: Int32 = 0
+    // Grid sits over the last workspace. Exiting it with Esc preserves the
+    // current photo. Choosing a tile explicitly commits the cursor selection.
+    var reviewGrid: ReviewGrid?
+    var lastPanel: Workspace = .crop
+    var canvasView: Workspace = .crop
+    var workspace: Workspace { reviewGrid == nil ? canvasView : .grid }
+    var mode: Int32 { lastPanel.rawValue }
+    var comparing: Bool { workspace == .compare }
+    var matchCrop = false
     var grid: Int32 = 0
     var focus = false
-    var comparing = false
     var compareOutline = true
-    var batchProgress: String?
+    var batchProgress: String? {
+        didSet {
+            if batchProgress == nil { reviewGrid?.refresh() }
+            else { reviewGrid?.needsDisplay = true }
+        }
+    }
     var before = false
     var horizon = false
     var saving = false
@@ -177,7 +195,7 @@ final class Editor: NSView, NSWindowDelegate {
     var hover: Int32 = 0
     var pressedControl: Int32 = 0
     var problem: String?
-    var notice: String?
+    var notice: String? { didSet { reviewGrid?.refresh() } }
     var noticeTimer: Timer?
     var scrollAmount = 0.0
     var lastChange: (Int32, TimeInterval)?
@@ -363,6 +381,7 @@ final class Editor: NSView, NSWindowDelegate {
                 return
             }
             guard canLeave() else { return }
+            setGrid(false)
             fetch.cancelAllOperations()
             loading.removeAll()
             prepared.removeAll()
@@ -393,6 +412,7 @@ final class Editor: NSView, NSWindowDelegate {
         guard !saving, files.indices.contains(i) else { return }
         cancelGesture()
         index = i
+        reviewGrid?.refresh()
         before = false
         zoom = nil
         lastChange = nil
@@ -585,7 +605,7 @@ final class Editor: NSView, NSWindowDelegate {
             rendered = preview
             displayedTone = tone
         }
-        let showChart = mode == 1 && !comparing
+        let showChart = workspace == .adjust
         guard !painting, displayedTone != tone || (showChart && chartEdit != edit) else {
             return
         }

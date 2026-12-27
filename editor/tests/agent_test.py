@@ -177,6 +177,22 @@ def run(harness, helper, root, stack):
     assert compare["compare"] and not compare["compare_outline"] and compare["revision"] == rev
     closed_compare = call("view", revision=rev, compare=False, compare_outline=True)
     assert not closed_compare["compare"] and closed_compare["compare_outline"]
+    mixed = call("view", revision=rev, view="compare", match_crop=True)
+    assert mixed["view"] == "compare" and mixed["match_crop"] and mixed["can_match_crop"]
+    call("view", revision=rev, view="crop", compare=True, error="legacy")
+    assert call("state")["view"] == "compare"
+    gallery = call("view", revision=rev, view="grid", picks_only=True)
+    assert gallery["view"] == "grid" and gallery["picks_only"] and not gallery["busy"]
+    assert gallery["grid_index"] == gallery["index"] == 1 and gallery["revision"] == rev
+    assert call("state")["draft"] == applied["draft"]
+    call("view", revision=rev, view="crop", picks_only=True, error="grid")
+    undone = call("history", revision=rev, direction="undo")
+    assert undone["view"] == "grid" and not undone["picks_only"] and not undone["unsaved"]
+    redone = call("history", revision=undone["revision"], direction="redo")
+    assert redone["view"] == "grid" and redone["draft"] == applied["draft"]
+    rev = redone["revision"]
+    assert call("view", revision=rev, picks_only=False)["view"] == "grid"
+    assert call("view", revision=rev, view="adjust", match_crop=False)["panel"] == "adjust"
     edited_sheet = call("contact_sheet", image=True)
     assert edited_sheet["photos"][0]["unsaved"]
     assert edited_sheet["test_image_digest"] != first_sheet["test_image_digest"]

@@ -2,7 +2,7 @@ import AppKit
 
 // The review and editing layouts share the toolbar style, filmstrip, and hit testing.
 private enum CompareItem: Int32 {
-    case controls = 13, button, photo, caption, details, shortcuts
+    case button = 14, photo, caption, details, shortcuts
 }
 
 struct ComparePhoto {
@@ -41,30 +41,20 @@ struct ComparePhoto {
 }
 
 extension Editor {
-    func setCompare(_ enabled: Bool) {
-        guard enabled != comparing, !saving, drag == nil, !enabled || !files.isEmpty else { return }
-        comparing = enabled
-        focus = false
-        lastChange = nil
-        scrollAmount = 0
-        setHover(0)
-        backdrop.clear()
-        cancelGesture()
-    }
-
     func paintCompareItem(_ t: iris_Item, hot: Bool) {
         guard let kind = CompareItem(rawValue: t.kind) else { return }
         let r = t.rect
         switch kind {
-        case .controls: surface(r, .track)
         case .button: compareButton(t, hot: hot && canUse(t.id))
         case .photo: comparePicture(r, original: t.value == 1)
         case .caption: compareCaption(r, original: t.value == 1)
         case .details: compareDetails(r)
         case .shortcuts:
-            let keys = focus
-                ? "← →  Browse      Space  Original      F  Compare      G  Grid      V  Edit"
-                : "← →  Browse      Space  Original      O  Outline      F  Solo      G  Grid      V  Edit"
+            var keys = "← →  Browse      Space  Original"
+            if !focus && canUse(16) { keys += "      O  Outline" }
+            if !focus && canMatchCrop { keys += "      M  Match crop" }
+            keys += focus ? "      F  Compare" : "      F  Solo"
+            keys += "      G  Grid      V  Edit"
             textLabel(batchProgress ?? keys, r, .caption, batchProgress == nil ? muted : Palette.current.secondary, .center)
         }
     }
@@ -72,40 +62,51 @@ extension Editor {
     private func compareButton(_ t: iris_Item, hot: Bool) {
         let r = t.rect
         let enabled = canUse(t.id)
-        let selected = t.id == 15 || (t.id == 16 && compareOutline)
-        let kind: Component = t.id == 17 ? .button : t.id == 16 ? .quiet : .segment
-        let shade = surface(r, kind, enabled: enabled, selected: selected, hot: hot, down: pressedControl == t.id)
-        switch t.id {
-        case 10: iconTitle("crop", "Crop", r, shade)
-        case 11: iconTitle("slider.horizontal.3", "Adjust", r, shade)
-        case 15: iconTitle("rectangle.split.2x1", "Compare", r, shade)
-        case 16: iconTitle("viewfinder", "Outline", r, shade, compact: true)
-        case 17: textLabel("Save all…", r, .control, shade, .center)
-        case 18: iconTitle("square.grid.2x2", "Grid", r, shade)
-        default: break
-        }
+        let matched = t.id == 34
+        let selected = matched ? matchCrop : compareOutline
+        let shade = surface(r, .quiet, enabled: enabled, selected: selected, hot: hot, down: pressedControl == t.id)
+        iconTitle(matched ? "rectangle.on.rectangle" : "viewfinder",
+                  matched ? "Match crop" : "Outline", r, shade, compact: true)
     }
 
+    var hasCompareOutline: Bool { draft?.revision.comparison.outline == true }
+    var canMatchCrop: Bool { draft?.revision.comparison.matchable == true }
+
+    // Compare starts from the source preview backed by the archived original.
+    // Matching changes only the projection, never the input to the tone filters.
     private func comparePicture(_ area: CGRect, original: Bool) {
         guard let doc = draft, let preview else {
             textLabel(problem ?? "Opening…", area.insetBy(dx: 12, dy: 0), .control, muted, .center)
             return
         }
         let r = doc.revision
-        let raw = original || before
-        let image = raw || r.edit.tone == Tone() ? preview : rendered
-        guard let image, raw || r.edit.tone == Tone() || displayedTone == r.edit.tone else {
-            textLabel("Rendering adjustments…", area, .control, muted, .center)
-            return
+        let change = r.comparison
+        let unadjusted = original || before
+        let wholeFrame = unadjusted && !(matchCrop && change.matchable)
+        let image: CGImage
+        if unadjusted || change.tones == 0 {
+            image = preview
+        } else {
+            // A previous render can still be in flight when the agent applies
+            // another edit. Never put that image under the new settings.
+            guard let rendered, displayedTone == r.edit.tone else {
+                textLabel("Rendering adjustments…", area, .control, muted, .center)
+                return
+            }
+            guard rendered !== preview else {
+                textLabel("Couldn’t preview adjustments", area, .control, muted, .center)
+                return
+            }
+            image = rendered
         }
-        let photo = ComparePhoto(recipe: r, in: area, original: raw)
+        let photo = ComparePhoto(recipe: r, in: area, original: wholeFrame)
         box(photo.frame.insetBy(dx: -1, dy: -1), color(0x070809))
         let context = NSGraphicsContext.current!.cgContext
         context.saveGState()
         context.clip(to: photo.frame)
         backdrop.draw(image, into: context, area: photo.frame, center: photo.imageCenter,
                       size: photo.imageSize, angle: photo.angle, cache: false)
-        if original && compareOutline && !before {
+        if original && change.outline && wholeFrame && compareOutline && !before {
             let corners = photo.outline(for: r)
             let outline = NSBezierPath()
             outline.move(to: corners[0])
@@ -125,39 +126,33 @@ extension Editor {
 
     private func compareCaption(_ area: CGRect, original: Bool) {
         let r = draft?.revision
-        let raw = original || before
-        let title = raw ? "Before" : "After"
-        let width = raw ? r?.iw : r?.w
-        let height = raw ? r?.ih : r?.h
-        let text: String
+        let unadjusted = original || before
+        let wholeFrame = unadjusted && !(matchCrop && canMatchCrop)
+        let title = original ? "Before" : before ? (wholeFrame ? "Original" : "Original tones") : "After"
+        let width = wholeFrame ? r?.iw : r?.w
+        let height = wholeFrame ? r?.ih : r?.h
+        var text = title
         if let width, let height {
-            let pixels = "\(Int(width.rounded())) × \(Int(height.rounded()))"
-            text = raw ? "\(title)  ·  \(pixels)" : "\(title)  ·  \(pixels)  ·  "
-                + String(format: "%.1f MP", width * height / 1_000_000)
-        } else {
-            text = title
+            text += "  ·  \(Int(width.rounded())) × \(Int(height.rounded()))"
+            if !unadjusted { text += String(format: "  ·  %.1f MP", width * height / 1_000_000) }
         }
-        let rCaption = original ? area.offsetBy(dx: -37, dy: 0) : area
-        textLabel(text, rCaption, .caption, raw ? muted : Palette.current.secondary, .center, mono: true)
+        textLabel(text, area, .caption, unadjusted ? muted : Palette.current.secondary, .center, mono: true)
     }
 
     private func compareDetails(_ r: CGRect) {
-        let doc = draft
-        let leftWidth = min(234.0, r.width * 0.23)
-        let left = CGRect(x: 24, y: r.minY + 16, width: leftWidth, height: 24)
+        let leftWidth = min(224.0, r.width * 0.19)
+        let left = CGRect(x: r.minX + 20, y: r.midY - 23, width: leftWidth, height: 24)
         let name = current?.lastPathComponent ?? ""
-        let picked = doc?.review?.pick == true
+        let picked = draft?.review?.pick == true
         if picked { symbol("star.fill", CGPoint(x: left.minX + 6, y: left.midY), 11, Palette.current.accent) }
         textLabel(name, left.left(picked ? 18 : 0), .heading, ink, mono: true)
-        if let doc {
+        if let doc = draft {
             textLabel(compareSaveStatus(doc), left.offsetBy(dx: 0, dy: 22), .caption,
-                  doc.dirty ? Palette.current.secondary : muted)
-        }
-        let note = doc?.review?.reason ?? ""
-        let noteRect = CGRect(x: left.maxX + 18, y: r.minY + 10, width: r.width - left.maxX - 184, height: 60)
-        if !note.isEmpty {
-            box(CGRect(x: noteRect.minX - 20, y: r.minY + 20, width: 1, height: 40), rule)
-            drawReviewReason(note, in: noteRect)
+                      doc.dirty ? Palette.current.secondary : muted)
+            let divider = left.maxX + 16
+            box(CGRect(x: divider, y: r.midY - 20, width: 1, height: 40), rule)
+            let middle = CGRect(x: divider + 20, y: r.minY + 5, width: r.maxX - divider - 186, height: r.height - 10)
+            drawComparison(doc, in: middle)
         }
         textLabel("\(index + 1) / \(files.count)", CGRect(x: r.maxX - 119, y: r.minY, width: 72, height: r.height), .control, ink, .center, mono: true)
     }
@@ -168,24 +163,84 @@ extension Editor {
         return doc.record.lossless ? "Saved losslessly" : "Saved · \(doc.format.outputLabel)"
     }
 
-    private func drawReviewReason(_ reason: String, in rect: CGRect) {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .left
-        paragraph.lineBreakMode = .byWordWrapping
-        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
-        let text = reason as NSString
-        let optionsHeight = CGSize(width: rect.width, height: .greatestFiniteMagnitude)
-        paragraph.lineSpacing = 2
-        var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: ink, .paragraphStyle: paragraph]
-        var height = rect.height
-        for role in [TypeRole.review, .label, .caption] {
-            attrs[.font] = uiFont(role)
-            attrs[.kern] = iris_face(role.rawValue).tracking
-            height = ceil(text.boundingRect(with: optionsHeight, options: options, attributes: attrs).height)
-            if height <= rect.height { break }
+    private func drawComparison(_ doc: Draft, in rect: CGRect) {
+        let reason = doc.review?.reason ?? ""
+        let changes = doc.revision.compareChanges
+        if reason.isEmpty && changes.isEmpty {
+            textLabel(doc.dirty ? "Matches the original" : "No edits yet", rect, .label, muted)
+            return
         }
-        let heightToDraw = min(rect.height, height)
-        text.draw(with: CGRect(x: rect.minX, y: rect.midY - heightToDraw / 2, width: rect.width, height: heightToDraw),
-                  options: options, attributes: attrs)
+
+        // Keep each value beside its label when the line wraps.
+        let labels = changes.map { $0.replacingOccurrences(of: " ", with: "\u{00a0}") }
+        let settings = ReviewText(labels.joined(separator: "\u{2003}\u{2002}"), in: rect,
+                                  roles: reason.isEmpty ? [.label, .caption] : [.caption],
+                                  tint: reason.isEmpty ? ink : muted, digits: true)
+        let gap = changes.isEmpty || reason.isEmpty ? 0.0 : 5.0
+        let remaining = rect.insetBy(dx: 0, dy: (settings.height + gap) / 2)
+        let note = ReviewText(reason, in: remaining, roles: [.review, .label, .caption], tint: ink)
+        let top = (rect.midY - (note.height + gap + settings.height) / 2).rounded()
+        note.draw(x: rect.minX, y: top)
+        settings.draw(x: rect.minX, y: top + note.height + gap)
+    }
+}
+
+extension iris_Recipe {
+    static let toneLabels = ["Exposure", "Contrast", "Highlights", "Shadows", "Warmth", "Saturation"]
+
+    var comparison: iris_Comparison {
+        var recipe = self
+        return iris_comparison(&recipe)
+    }
+
+    // Derive values from the pixels being compared. Notes are optional and
+    // can describe intent without repeating numeric settings.
+    var compareChanges: [String] {
+        let change = comparison
+        var labels: [String] = []
+        if change.outline { labels.append("Cropped") }
+        if change.turn != 0 { labels.append(String(format: "Rotate %+d°", change.turn)) }
+        if change.straighten != 0 { labels.append(String(format: "Straighten %+.1f°", change.straighten)) }
+        for (i, label) in Self.toneLabels.enumerated() where change.tones & (1 << i) != 0 {
+            let value = number(50 + Int32(i))
+            labels.append(label + " " + String(format: i == 0 ? "%+.2f EV" : "%+.0f", value))
+        }
+        return labels
+    }
+}
+
+// Let a short note use the larger review face. Measure both rows before
+// centering them so detailed settings stay visible alongside a long note.
+private struct ReviewText {
+    private static let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
+    private let text: NSString
+    private let attributes: [NSAttributedString.Key: Any]
+    private let width: CGFloat
+    let height: CGFloat
+
+    init(_ string: String, in rect: CGRect, roles: [TypeRole], tint: NSColor, digits: Bool = false) {
+        text = string as NSString
+        width = rect.width
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.lineSpacing = digits ? 1 : 2
+        var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: tint, .paragraphStyle: paragraph]
+        let size = CGSize(width: rect.width, height: .greatestFiniteMagnitude)
+        var measured: CGFloat = 0
+        if !string.isEmpty {
+            for role in roles {
+                attrs[.font] = uiFont(role, digits: digits)
+                attrs[.kern] = iris_face(role.rawValue).tracking
+                measured = ceil(text.boundingRect(with: size, options: Self.options, attributes: attrs).height)
+                if measured <= rect.height { break }
+            }
+        }
+        attributes = attrs
+        height = min(rect.height, measured)
+    }
+
+    func draw(x: CGFloat, y: CGFloat) {
+        guard height > 0 else { return }
+        text.draw(with: CGRect(x: x, y: y, width: width, height: height), options: Self.options, attributes: attributes)
     }
 }

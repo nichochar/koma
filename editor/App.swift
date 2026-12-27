@@ -2,7 +2,7 @@ import AppKit
 
 @main
 @MainActor
-final class Koma: NSObject, NSApplicationDelegate {
+final class Koma: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var window: NSWindow!
     var editor: Editor!
     var requested: URL?
@@ -109,12 +109,27 @@ final class Koma: NSObject, NSApplicationDelegate {
         }
     }
 
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(performCommand(_:)), let editor else { return true }
+        let id = Int32(item.tag)
+        if id == 90 { return true }
+        if id == 91 { return editor.current != nil }
+        if Workspace.allCases.contains(where: { $0.command == id }) {
+            item.state = editor.workspace.command == id ? .on : .off
+        }
+        if id == 34 { item.state = editor.canMatchCrop && editor.matchCrop ? .on : .off }
+        return !editor.saving && editor.drag == nil && editor.canUse(id)
+    }
+
     @objc private func performCommand(_ item: NSMenuItem) {
         guard window.attachedSheet == nil else { return }
         if item.tag == 90 {
             editor.shortcuts()
         } else if item.tag == 91 {
-            if let url = editor.draft?.record.thumbnailURL ?? editor.current { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            let tile = editor.reviewGrid?.selectedIndex.map { editor.files[$0] }
+            if let url = tile ?? editor.draft?.record.thumbnailURL ?? editor.current {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
         } else {
             editor.action(Int32(item.tag))
         }
@@ -154,18 +169,19 @@ final class Koma: NSObject, NSApplicationDelegate {
         command(edit, "Undo", "z", 2)
         command(edit, "Redo", "Z", 3)
         edit.addItem(.separator())
-        command(edit, "Crop", "", 10)
-        command(edit, "Adjust", "", 11)
         command(edit, "Rotate Left", "[", 32)
         command(edit, "Rotate Right", "]", 33)
         command(edit, "Draw Horizon", "", 31)
         command(edit, "Reset Current Panel", "", 13)
         let view = menu("View")
+        for destination in Workspace.allCases {
+            command(view, destination.name.capitalized, "", Int(destination.command))
+        }
+        view.addItem(.separator())
         command(view, "Previous Photo", "", 7)
         command(view, "Next Photo", "", 8)
-        command(view, "Compare Original and Edit", "", 15)
         command(view, "Toggle Crop Outline", "", 16)
-        command(view, "Review Grid…", "", 18)
+        command(view, "Match Crop in Compare", "", 34)
         command(view, "Toggle Clean Preview", "", 5)
         view.addItem(
             withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"

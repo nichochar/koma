@@ -350,8 +350,15 @@ final class AgentCommands {
             "palette": Palette.current.rawValue,
             "panel": panels[Int(e.mode)], "guides": guides[Int(e.grid)], "focus": e.focus,
             "busy": busy, "ready": e.preview != nil, "showing_original": e.before,
-            "compare": e.comparing, "compare_outline": e.compareOutline,
+            "view": e.workspace.name, "compare": e.comparing, "compare_outline": e.compareOutline,
+            "match_crop": e.matchCrop && e.canMatchCrop, "can_match_crop": e.canMatchCrop,
+            "loading_picks": e.reviewGrid?.loadingPicks ?? false,
+            "has_crop_outline": e.hasCompareOutline, "picks_only": e.reviewGrid?.picksOnly ?? false,
         ]
+        if let position = e.reviewGrid?.selectedIndex {
+            s["grid_index"] = position + 1
+            s["grid_filename"] = e.files[position].lastPathComponent
+        }
         if let current = e.current {
             s["filename"] = current.lastPathComponent
             s["index"] = e.index + 1
@@ -592,6 +599,52 @@ final class AgentCommands {
         do { try execute(request, reply: reply) } catch { reply(["error": error.localizedDescription]) }
     }
 
+    // Views never adopt the grid cursor on an agent's behalf. iris_select
+    // is the only way to select another file with a checked revision.
+    private func changeView(_ p: inout Params) throws {
+        let e = editor
+        let name = try p.text("view", Workspace.allCases.map(\.name))
+        let panel = try p.text("panel", panels)
+        let guidesName = try p.text("guides", guides)
+        let palette = try p.text("palette", Palette.allCases.map(\.rawValue)).flatMap(Palette.init(rawValue:))
+        let focus = try p.bool("focus")
+        let compare = try p.bool("compare")
+        let outline = try p.bool("compare_outline")
+        let match = try p.bool("match_crop")
+        let picks = try p.bool("picks_only")
+        let point = try p.coordinates("detail", count: 2)
+        try p.finish()
+        if name != nil && (panel != nil || compare != nil) {
+            throw CommandError("Use view alone or the legacy panel and compare options.")
+        }
+        let requested = name.flatMap { value in Workspace.allCases.first { $0.name == value } }
+        let legacy: Workspace? = panel.map { $0 == "crop" ? .crop : .adjust }
+        let target = requested ?? (compare == true ? .compare : legacy ?? (compare == false ? e.lastPanel : e.workspace))
+        if target == .grid && focus == true { throw CommandError("Grid does not have a solo preview.") }
+        if picks != nil && target != .grid { throw CommandError("Use picks_only with the grid view.") }
+        if match == true && (target != .compare || !e.canMatchCrop) {
+            throw CommandError("Match crop needs both a framing and a tonal edit in Compare.")
+        }
+        if point != nil && (target == .grid || target == .compare || e.draft == nil || e.preview == nil) {
+            throw CommandError("Detail needs a loaded photo in Crop or Adjust.")
+        }
+        if let palette { Palette.select(palette, editor: e) }
+        if name != nil || panel != nil || compare != nil || focus != nil || point != nil {
+            e.cancelGesture()
+        }
+        if let legacy, compare == true { e.lastPanel = legacy }
+        if target != e.workspace { e.navigate(target) }
+        if let guidesName, let i = guides.firstIndex(of: guidesName) { e.grid = Int32(i) }
+        if let outline { e.compareOutline = outline }
+        if let match { e.matchCrop = match }
+        if let picks { e.reviewGrid?.setPicksOnly(picks) }
+        if let focus { e.focus = focus }
+        if let point, let r = e.draft?.revision {
+            e.zoom = CGPoint(x: r.x + point[0] * r.w, y: r.y + point[1] * r.h)
+        }
+        e.needsDisplay = true
+    }
+
     private func execute(_ request: Fields, reply: @escaping Reply) throws {
         let e = editor
         guard enabled, !e.closing else { throw CommandError("Agent access is paused.") }
@@ -657,8 +710,13 @@ final class AgentCommands {
             guard let i, e.files.indices.contains(i) else {
                 throw CommandError("Photo not found in the current folder.")
             }
-            if i != e.index { e.select(i) }
+            if i != e.index { e.select(i) } else { e.reviewGrid?.reveal(i) }
             settled(reply, ticket: e.token)
+            return
+        }
+        if tool == "iris_view" {
+            try changeView(&p)
+            reply(state())
             return
         }
         guard let doc = e.draft, let pixels = e.preview else {
@@ -682,13 +740,9 @@ final class AgentCommands {
                 let old = doc.revision
                 proposedNote = review.note(previous: doc.review, recipeChanged: old.edit != next.edit)
                 if !proposal, checkpoint(doc, recipe: next, note: proposedNote) {
-                    let geometry =
-                        old.edit.crop != next.edit.crop || old.angle != next.angle || old.lock != next.lock
                     e.lastChange = nil
                     if !old.matches(next) {
                         e.cancelGesture()
-                        e.mode = geometry ? 0 : 1
-                        e.focus = false
                     }
                     e.updateTone()
                     e.flash("Agent draft  ·  ⌘Z to undo")
@@ -712,38 +766,10 @@ final class AgentCommands {
                 throw CommandError("Specify undo or redo.")
             }
             try p.finish()
-            let command: Int32 = direction == "undo" ? 2 : 3
-            guard e.canUse(command) else { throw CommandError("No \(direction) step available.") }
-            e.action(command)
+            guard e.travelHistory(forward: direction == "redo") else {
+                throw CommandError("No \(direction) step available.")
+            }
             e.flash(direction == "undo" ? "Agent undid one step" : "Agent redid one step")
-            reply(state())
-        case "iris_view":
-            let panel = try p.text("panel", panels)
-            let grid = try p.text("guides", guides)
-            let palette = try p.text("palette", Palette.allCases.map(\.rawValue)).flatMap(Palette.init(rawValue:))
-            let focus = try p.bool("focus")
-            let compare = try p.bool("compare")
-            let outline = try p.bool("compare_outline")
-            let point = try p.coordinates("detail", count: 2)
-            try p.finish()
-            if let palette {
-                Palette.select(palette, editor: e)
-                if panel == nil && grid == nil && focus == nil && compare == nil && outline == nil && point == nil {
-                    reply(state())
-                    return
-                }
-            }
-            e.cancelGesture()
-            if let panel { e.action(panel == "crop" ? 10 : 11) }
-            if let grid, let i = guides.firstIndex(of: grid) { e.grid = Int32(i) }
-            if let outline { e.compareOutline = outline }
-            if let compare { e.setCompare(compare) }
-            if let focus { e.focus = focus }
-            if let point {
-                let r = doc.revision
-                e.zoom = CGPoint(x: r.x + point[0] * r.w, y: r.y + point[1] * r.h)
-            }
-            e.needsDisplay = true
             reply(state())
         case "iris_save", "iris_restore":
             guard !draftsOnly else { throw CommandError("Agents are limited to drafts in the Koma Agents menu.") }

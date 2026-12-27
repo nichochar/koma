@@ -1,0 +1,154 @@
+namespace iris
+
+// Grid lives directly below the shared toolbar. Reserve the same inset on
+// both sides and align the filters with the first column of photos.
+@repr(C) @derive(Copy)
+pub struct GridBar {
+    filter: Box, hint: Box, divider: Box, photos: Box
+    segment_inset: f64
+}
+
+@export("iris_grid_bar")
+pub fn grid_bar(width: f64, height: f64) -> GridBar {
+    let inset = (CONTROL - SEGMENT) / 2.0
+    let y = PAD
+    let bar = CONTROL + 2.0 * y
+    let filter = Box { x: INSET, y, w: 2.0 * (span(96.0, false) + inset), h: CONTROL }
+    let x = filter.x + filter.w + INSET
+    GridBar {
+        filter, segment_inset: inset,
+        hint: Box { x, y, w: (width - x - INSET).max(0.0), h: CONTROL },
+        divider: Box { x: 0.0, y: bar, w: width, h: 1.0 },
+        photos: Box { x: 0.0, y: bar + 1.0, w: width, h: (height - bar - 1.0).max(0.0) },
+    }
+}
+
+@repr(C) @derive(Copy)
+pub struct ReviewGrid {
+    columns: i32, count: i32, dx: f64, dy: f64, height: f64
+}
+
+priv const GRID_TOP: f64 = 16.0
+priv const GRID_CAPTION: f64 = 34.0
+
+@export("iris_review_grid")
+pub fn review_grid(width: f64, height: f64, count: i32) -> ReviewGrid {
+    let usable = width - 2.0 * INSET + PAD
+    let columns = std.num.max(2, (usable / 265.0).floor().to_i32())
+    let dx = (usable / columns.to_f64()).floor().max(PAD + 2.0 * GAP)
+    let rows = if count > 0 { (count - 1) / columns + 1 } else { 0 }
+    let margins = 2.0 * GRID_TOP - PAD
+    let fixed = GRID_CAPTION + GAP + PAD
+    let photo = ((dx - PAD - 2.0 * GAP) * 0.72).floor()
+    // Let a short shoot fit without a clipped last row. Always keep the
+    // entire photo in its well and allow longer shoots to scroll.
+    let available = ((height - margins) / rows.to_f64().max(1.0)).floor() - fixed
+    let dy = fixed + (if available >= photo * 0.85 { photo.min(available) } else { photo })
+    ReviewGrid { columns, count, dx, dy, height: (rows.to_f64() * dy + margins).max(height) }
+}
+
+@export("iris_review_tile")
+pub fn review_tile(g: ReviewGrid, i: i32) -> Item {
+    Item { id: i, kind: 0, x: INSET + (i % g.columns).to_f64() * g.dx,
+        y: GRID_TOP + (i / g.columns).to_f64() * g.dy, w: g.dx - PAD, h: g.dy - PAD, value: 0.0 }
+}
+
+// Direct lookup avoids scanning the entire shoot on every mouse click.
+@export("iris_review_hit")
+pub fn review_hit(g: ReviewGrid, x: f64, y: f64) -> i32 {
+    if x < INSET || y < GRID_TOP || x >= INSET + g.dx * g.columns.to_f64() || y >= g.height { return -1 }
+    let column = ((x - INSET) / g.dx).floor().to_i32()
+    let row = ((y - GRID_TOP) / g.dy).floor().to_i32()
+    if row > g.count / g.columns { return -1 }
+    let i = row * g.columns + column
+    if i >= g.count { return -1 }
+    let tile = review_tile(g, i)
+    if x < tile.x + tile.w && y < tile.y + tile.h { i } else { -1 }
+}
+
+@export("iris_review_row")
+pub fn review_row(g: ReviewGrid, y: f64, end: bool) -> i32 {
+    let row = ((y - GRID_TOP) / g.dy).max(0.0).floor().to_i32()
+    let edge = if end { row + 1 } else { row }
+    if edge > g.count / g.columns { return g.count }
+    edge * g.columns
+}
+
+// Horizontal arrows follow the shoot. Vertical movement stays in the
+// current column, with the final photo as a fallback for a short last row.
+@export("iris_grid_step")
+pub fn grid_step(g: ReviewGrid, cursor: i32, key: i32) -> i32 {
+    if g.count == 0 { return 0 }
+    let last = g.count - 1
+    match key {
+        123 => if cursor > 0 { -1 } else { 0 },
+        124 => if cursor < last { 1 } else { 0 },
+        125 => if cursor / g.columns < last / g.columns { std.num.min(last - cursor, g.columns) } else { 0 },
+        126 => if cursor >= g.columns { -g.columns } else { 0 },
+        _ => 0,
+    }
+}
+
+@repr(C) @derive(Copy)
+pub struct GridTile {
+    photo: Box, caption: Box, star_x: f64, dot_x: f64
+}
+
+@export("iris_grid_tile")
+pub fn grid_tile(tile: Item, pick: bool, dirty: bool) -> GridTile {
+    let photo = Box { x: tile.x + GAP, y: tile.y + GAP, w: tile.w - 2.0 * GAP, h: tile.h - GAP - GRID_CAPTION }
+    let star_x = tile.x + tile.w - PAD - 6.0
+    let dot_x = star_x - (if pick { 18.0 } else { 0.0 })
+    let reserve = (if pick { 18.0 } else { 0.0 }) + (if dirty { 18.0 } else { 0.0 })
+    let caption = Box { x: tile.x + PAD, y: photo.y + photo.h, w: tile.w - 2.0 * PAD - reserve, h: GRID_CAPTION }
+    GridTile { photo, caption, star_x, dot_x }
+}
+
+test "grid filters, captions and photo status marks keep their insets" {
+    let bar = grid_bar(940.0, 580.0)
+    assert bar.filter.x == INSET && bar.hint.x + bar.hint.w == 940.0 - INSET
+    assert bar.photos.y + bar.photos.h == 580.0
+    assert bar.filter.h - 2.0 * bar.segment_inset == SEGMENT
+    let label = content(bar.filter.w / 2.0 - bar.segment_inset, 96.0, false, 0.0)
+    assert label.text == PAD && label.width == 96.0
+    let grid = review_grid(bar.photos.w, bar.photos.h, 24)
+    let tile = review_tile(grid, 0)
+    let full = grid_tile(tile, true, true)
+    assert tile.x == bar.filter.x
+    assert full.caption.x + full.caption.w < full.dot_x - 6.0
+    assert full.star_x - full.dot_x >= 16.0 && full.star_x + 6.0 <= tile.x + tile.w - 12.0
+    let plain = grid_tile(tile, false, false)
+    assert plain.caption.w > full.caption.w && plain.photo.w == full.photo.w
+}
+
+test "grid skips gaps and unused cells in the final row" {
+    let g = review_grid(900.0, 500.0, 5)
+    assert g.columns == 3 && review_hit(g, 21.0, 20.0) == 0
+    assert review_hit(g, 20.0 + g.dx - 5.0, 20.0) == -1
+    assert review_hit(g, 20.0 + g.dx, 18.0 + g.dy) == 4
+    assert review_hit(g, 20.0 + g.dx * 2.0, 18.0 + g.dy) == -1
+    assert review_row(g, 0.0, false) == 0 && review_row(g, g.height, true) == 5
+    assert review_hit(review_grid(900.0, 500.0, 0), 21.0, 20.0) == -1
+}
+
+test "a small shoot fits without clipping and large grids preserve usable tile sizes" {
+    let bar = grid_bar(1256.0, 758.0)
+    let fit = review_grid(bar.photos.w, bar.photos.h, 12)
+    let many = review_grid(bar.photos.w, bar.photos.h, 1200)
+    assert fit.columns == 4 && fit.height == bar.photos.h && many.height > fit.height
+    let last = review_tile(fit, 11)
+    assert last.y + last.h <= fit.height - GRID_TOP
+    assert grid_tile(last, false, false).photo.h >= 0.85 * grid_tile(review_tile(many, 11), false, false).photo.h
+    let end = review_tile(many, 1199)
+    assert review_hit(many, end.x + 1.0, end.y + 1.0) == 1199
+    assert review_row(many, end.y, false) == 1196 && review_row(many, many.height, true) == 1200
+}
+
+test "grid arrows stop at row boundaries without jumping sideways" {
+    let g = review_grid(940.0, 520.0, 8)
+    assert g.columns == 3
+    assert grid_step(g, 2, 126) == 0 && grid_step(g, 6, 125) == 0
+    assert grid_step(g, 5, 125) == 2 && grid_step(g, 7, 126) == -3
+    assert grid_step(g, 0, 123) == 0 && grid_step(g, 7, 124) == 0
+    assert grid_step(g, 2, 124) == 1 && grid_step(g, 3, 123) == -1
+}

@@ -1,0 +1,39 @@
+namespace iris
+
+// Compare always starts from the full, upright original. Changes come from
+// the current recipe, including saved edits, independent of who made them.
+@repr(C) @derive(Copy)
+pub struct Comparison {
+    outline: bool, matchable: bool, tones: i32, turn: i32, straighten: f64
+}
+
+@export("iris_comparison")
+pub fn comparison(r: Recipe) -> Comparison {
+    // A full-frame quarter turn swaps the dimensions but removes no area.
+    // Allow fractional round-off from straightening and resetting the dial.
+    let outline = r.iw * r.ih - r.w * r.h > 0.001
+    let tones: i32 = 0
+    for i in 0..6 {
+        if value(r, 50 + i.to_i32()) != 0.0 { tones = tones | (1 << i.to_i32()) }
+    }
+    let turn = (r.angle / 90.0).round().to_i32() * 90
+    Comparison { outline, matchable: tones != 0 && (outline || r.angle != 0.0),
+                 tones, turn, straighten: value(r, 30) }
+}
+
+test "Compare offers framing tools only when the recipe needs them" {
+    let r = Recipe { iw: 6000.0, ih: 4000.0, x: 0.0, y: 0.0, w: 6000.0, h: 4000.0,
+        angle: 0.0, exposure: 0.0, contrast: 0.0, highlights: 0.0, shadows: 0.0, warmth: 0.0, saturation: 0.0,
+        lock: 0, flip: 0 }
+    assert !comparison(r).outline && !comparison(r).matchable && comparison(r).tones == 0
+    change(mut r, 55, 25.0, 0.0)
+    assert !comparison(r).outline && !comparison(r).matchable && comparison(r).tones == 32
+    change(mut r, 33, 0.0, 0.0)
+    assert !comparison(r).outline && comparison(r).matchable && comparison(r).turn == 90
+    change(mut r, 30, -1.2, 0.0)
+    change(mut r, 50, 0.5, 0.0)
+    let mixed = comparison(r)
+    assert mixed.outline && mixed.matchable && mixed.tones == 33 && mixed.turn == 90 && mixed.straighten == -1.2
+    change(mut r, 13, 1.0, 0.0)
+    assert comparison(r).outline && !comparison(r).matchable && comparison(r).tones == 0
+}

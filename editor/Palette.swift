@@ -95,6 +95,7 @@ enum Palette: String, CaseIterable {
         defaults.set(palette.rawValue, forKey: preferenceKey)
         picker?.didSelect(palette)
         editor.needsDisplay = true
+        editor.reviewGrid?.tiles.needsDisplay = true
     }
 
     private func swatch() -> NSImage {
@@ -151,6 +152,7 @@ private final class PaletteMenu: NSMenu, NSMenuDelegate {
         guard Palette.current != palette else { return }
         Palette.current = palette
         editor?.needsDisplay = true
+        editor?.reviewGrid?.tiles.needsDisplay = true
         // Flush while AppKit is tracking the menu, then return control for keyboard and mouse input.
         if editor?.window?.isVisible == true { editor?.displayIfNeeded() }
     }

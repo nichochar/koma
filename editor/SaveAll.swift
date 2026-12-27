@@ -9,6 +9,7 @@ extension Editor {
     func acceptSave(_ record: PhotoRecord, for doc: Draft) {
         let url = record.url
         doc.accept(record)
+        if batchProgress == nil { reviewGrid?.refresh() }
         thumbs.removeObject(forKey: url as NSURL)
         failed.remove(url)
         if record.edit != nil { recordsWithEdits.insert(url) } else { recordsWithEdits.remove(url) }

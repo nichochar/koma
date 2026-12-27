@@ -487,13 +487,26 @@
     },
     {
       "name": "iris_view",
-      "description": "Set the panel, guides, clean preview, side-by-side comparison, original-pane crop outline or interface palette.",
+      "description": "Select Crop, Adjust, Compare or Grid. Compare the whole edit or match framing to isolate light and color. Filter picks in Grid. Set guides, focus, detail or palette.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "revision": {
             "type": "string",
             "description": "Exact current revision from the state or a tool response."
+          },
+          "view": {
+            "type": "string",
+            "enum": ["crop", "adjust", "compare", "grid"],
+            "description": "Select one workspace. Omit legacy panel and compare when using view."
+          },
+          "match_crop": {
+            "type": "boolean",
+            "description": "In Compare, show the same crop on both sides to check tonal changes. See can_match_crop."
+          },
+          "picks_only": {
+            "type": "boolean",
+            "description": "Filter Grid to starred photos. Check picks_only in the reply. While picks load or if none exist Koma shows All."
           },
           "panel": {
             "type": "string",

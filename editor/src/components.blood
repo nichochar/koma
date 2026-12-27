@@ -6,6 +6,34 @@ pub const GAP: f64 = 6.0
 pub const CONTROL: f64 = 32.0
 pub const HEADER: f64 = 60.0
 pub const SEGMENT: f64 = 28.0
+pub const PAD: f64 = 12.0
+pub const ICON: f64 = 18.0
+
+// Reserve actual content plus both insets, even for the longest state.
+// Label slots below are ceilings in points, checked against bundled Inter.
+priv fn span(label: f64, icon: bool) -> f64 {
+    label + 2.0 * PAD + (if icon { ICON + GAP } else { 0.0 })
+}
+
+@repr(C) @derive(Copy)
+pub struct Content {
+    icon: f64, text: f64, width: f64, suffix: f64
+}
+
+// Center the group in its hit rectangle. Variable labels truncate inside
+// the remaining space, leaving the leading glyph and accessory intact.
+@export("iris_content")
+pub fn content(width: f64, label: f64, icon: bool, suffix: f64) -> Content {
+    let lead = if icon { ICON + GAP } else { 0.0 }
+    let trail = if suffix > 0.0 { suffix + GAP } else { 0.0 }
+    let text = label.min((width - 2.0 * PAD - lead - trail).max(0.0))
+    let start = ((width - text - lead - trail) / 2.0).floor()
+    Content { icon: start + ICON / 2.0, text: start + lead, width: text,
+              suffix: width - start - suffix }
+}
+
+@export("iris_header_height")
+pub fn header_height() -> f64 { HEADER }
 
 @repr(C) @derive(Copy)
 pub struct Face {
@@ -82,4 +110,12 @@ test "disabled controls ignore the pointer and pressed controls share one feedba
 test "regular type stays consistent across controls and headings" {
     for role in 0..7 { assert face(role.to_i32()).weight == 400.0 }
     assert face(2).size == face(3).size && face(2).tracking == face(3).tracking
+}
+
+test "accessories stay within the control when the label runs long" {
+    let width = span(60.0, true)
+    let a = content(width, 57.0, true, 0.0)
+    assert a.icon >= PAD + ICON / 2.0 && a.text + a.width <= width - PAD
+    let b = content(120.0, 300.0, true, 12.0)
+    assert b.text + b.width + GAP == b.suffix && b.suffix + 12.0 == 120.0 - PAD
 }

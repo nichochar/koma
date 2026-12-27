@@ -16,7 +16,8 @@ const frames = [
   }
 ]
 const panels = {
-  compare: ['Koma Compare view with a lighthouse, a crop outline and an agent note', 'Press V to compare the draft and original. Read the note, then press G and choose Picks to see the stars.'],
+  grid: ['Twelve photos in the Koma window with two starred picks', 'Press G to browse the whole shoot. Filter to Picks, then click a photo to compare it. Escape takes you back to where you were.'],
+  compare: ['Koma Compare view with a lighthouse, a crop outline and an agent note', 'Press V to compare every edit with the original. If both framing and color changed, press M to see the same crop on both sides.'],
   crop: ['Puffin with golden ratio crop guides in Koma', 'Drag any edge to refine the crop. Trace a horizon to straighten it, or hold Space to check the camera original.'],
   adjust: ['Sea stack next to a histogram and six tone sliders', 'Lift the shadows or warm up the light. Ask your agent for a subtle correction and tune the same sliders yourself.']
 }
@@ -60,7 +61,7 @@ modes('#modes', ({mode}) => view(current, mode))
 $('#prev').onclick = () => view(current-1, photo.dataset.mode)
 $('#next').onclick = () => view(current+1, photo.dataset.mode)
 modes('#tools', ({tool}) => {
-  const path = '/assets/koma-' + tool + '.jpg'
+  const path = '/assets/koma-' + tool + '.jpg?v=1.5.0'
   $('#screenshot').src = path
   $('.screen').href = path
   $('#screenshot').alt = panels[tool][0]

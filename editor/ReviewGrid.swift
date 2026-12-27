@@ -1,35 +1,15 @@
 import AppKit
 
-extension Editor {
-    func showReviewGrid() {
-        guard !saving, drag == nil, !files.isEmpty, let window, window.attachedSheet == nil else { return }
-        let size = CGSize(width: min(1380, bounds.width - 48), height: bounds.height - 72)
-        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: size),
-                            styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
-        panel.isReleasedWhenClosed = false
-        panel.backgroundColor = canvas
-        let gallery = ReviewGrid(editor: self, size: size)
-        panel.contentView = gallery
-        window.beginSheet(panel) { [weak self] response in
-            gallery.stop()
-            guard let self, response == .OK, let index = gallery.selectedIndex else { return }
-            self.setCompare(true)
-            self.focus = false
-            if index != self.index { self.select(index) }
-            self.needsDisplay = true
-        }
-        panel.makeFirstResponder(gallery)
-    }
+private extension iris_Box {
+    var gridRect: CGRect { CGRect(x: x, y: y, width: w, height: h) }
 }
 
-// Keep AppKit button semantics, keyboard focus and actions in the sheet.
-// Appearance and interaction states come from the editor's shared components.
-private final class ReviewButton: NSButton {
+// AppKit supplies radio-button semantics and keyboard focus. The visuals
+// and pointer states match the common mode switcher above the grid.
+private final class ReviewFilter: NSButton {
     private var hot = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
-    var segment = false
+    var inset: CGFloat = 0
     override var isFlipped: Bool { true }
 
     override func updateTrackingAreas() {
@@ -45,147 +25,242 @@ private final class ReviewButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
-        let r = segment ? bounds.insetBy(dx: 0, dy: 2) : bounds
-        let shade = surface(r, segment ? .segment : .button, enabled: isEnabled,
-                            selected: segment && state == .on, hot: hot, down: isHighlighted)
-        textLabel(title, r, .control, shade, .center, mono: segment)
+        let r = bounds.insetBy(dx: 0, dy: inset)
+        let shade = surface(r, .segment, enabled: isEnabled, selected: state == .on, hot: hot, down: isHighlighted)
+        let padding = iris_content(r.width, r.width, false, 0).text
+        textLabel(title, r.insetBy(dx: padding, dy: 0), .control, shade, .center, mono: true)
     }
 }
 
-// A sheet keeps the shoot and its drafts fixed while reviewing picks.
-// Resolve archived notes on a separate queue, never on the draw path.
+private final class GridScroll: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        if let grid = superview as? ReviewGrid { grid.focusForBrowsing() }
+        super.scrollWheel(with: event)
+        (superview as? ReviewGrid)?.tiles.mouseMoved(with: event)
+    }
+}
+
 final class ReviewGrid: NSView {
-    let scroll = NSScrollView()
-    private let track: CGRect
-    private let all = ReviewButton()
-    private let picks = ReviewButton()
+    private weak var editor: Editor?
+    private var editorIndex: Int
+    private let scroll = GridScroll()
+    private let all = ReviewFilter()
+    private let picks = ReviewFilter()
+    private var bar: iris_GridBar
     let tiles: ReviewTiles
     private let scan = OperationQueue()
     private var remaining = 0
+    private var stopped = false
+    private(set) var picksOnly = false
     var selectedIndex: Int? { tiles.selectedIndex }
+    var loadingPicks: Bool { !stopped && remaining > 0 }
+
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
 
     init(editor: Editor, size: CGSize) {
-        let width = size.width
-        track = CGRect(x: (width - 244) / 2, y: 16, width: 244, height: 32)
-        let photoArea = CGRect(x: 0, y: 65, width: width, height: size.height - 98)
-        tiles = ReviewTiles(editor: editor, size: photoArea.size)
+        self.editor = editor
+        editorIndex = editor.index
+        bar = iris_grid_bar(size.width, size.height)
+        tiles = ReviewTiles(editor: editor, size: bar.photos.gridRect.size)
         super.init(frame: CGRect(origin: .zero, size: size))
-        let segmentWidth = (track.width - 4) / 2
-        for (i, button) in [all, picks].enumerated() {
-            button.segment = true
+        // AppKit can expand dirty rectangles beyond a subview's bounds.
+        // The gallery owns only the space below the editor toolbar.
+        clipsToBounds = true
+        autoresizingMask = [.width, .height]
+        for button in [all, picks] {
             button.setButtonType(.radio)
             button.target = self
             button.action = #selector(filterChanged(_:))
-            button.frame = CGRect(x: track.minX + 2 + CGFloat(i) * segmentWidth, y: track.minY,
-                                  width: segmentWidth, height: track.height)
             button.font = uiFont(.control)
             addSubview(button)
         }
         all.state = .on
-        let close = ReviewButton(title: "Done", target: self, action: #selector(dismiss))
-        close.font = uiFont(.control)
-        close.frame = CGRect(x: width - 102, y: track.minY, width: 82, height: track.height)
-        close.keyEquivalent = "\u{1b}"
-        addSubview(close)
-        scroll.frame = photoArea
+        scroll.frame = bar.photos.gridRect
         scroll.hasVerticalScroller = true
         scroll.scrollerStyle = .overlay
         scroll.drawsBackground = false
         scroll.documentView = tiles
         addSubview(scroll)
+        positionViews()
         tiles.rebuild(picksOnly: false, preserving: editor.index)
-        scan.maxConcurrentOperationCount = 2
-        scan.qualityOfService = .utility
-        for (i, url) in editor.files.enumerated() where editor.drafts[url] == nil {
-            remaining += 1
-            scan.addOperation { [weak self] in
-                let found = Archive.mayHaveEdit(url) ? try? Archive.open(url).review : nil
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    if let found {
-                        self.tiles.notes[i] = found
-                        self.tiles.needsDisplay = true
-                    }
-                    self.remaining -= 1
-                    if self.remaining == 0 { self.updateCounts() }
-                }
-            }
-        }
-        updateCounts()
+        scanPicks(editor)
+        refresh()
     }
 
     required init?(coder: NSCoder) { fatalError("Use init(editor:size:)") }
 
+    override func layout() {
+        super.layout()
+        positionViews()
+    }
+
+    private func positionViews() {
+        bar = iris_grid_bar(bounds.width, bounds.height)
+        let track = bar.filter.gridRect.insetBy(dx: bar.segment_inset, dy: 0)
+        for (i, button) in [all, picks].enumerated() {
+            button.inset = bar.segment_inset
+            button.frame = CGRect(x: track.minX + CGFloat(i) * track.width / 2, y: track.minY,
+                                  width: track.width / 2, height: track.height)
+        }
+        scroll.frame = bar.photos.gridRect
+        tiles.resize(to: scroll.contentSize)
+    }
+
+    // Read archived picks off the main thread in small groups. A draft may
+    // have arrived during this scan, so the live note always takes priority.
+    private func scanPicks(_ editor: Editor) {
+        scan.maxConcurrentOperationCount = 2
+        scan.qualityOfService = .utility
+        let files = editor.files
+        let unknown = files.indices.filter { editor.drafts[files[$0]] == nil }
+        for start in stride(from: 0, to: unknown.count, by: 32) {
+            let batch = unknown[start..<min(unknown.count, start + 32)]
+            remaining += 1
+            scan.addOperation { [weak self] in
+                let found = batch.filter { i in
+                    Archive.mayHaveEdit(files[i]) && (try? Archive.open(files[i]).review?.pick) == true
+                }
+                DispatchQueue.main.async {
+                    guard let self, !self.stopped else { return }
+                    self.remaining -= 1
+                    if !found.isEmpty {
+                        self.tiles.archivedPicks.formUnion(found)
+                        self.refresh()
+                    } else if self.remaining == 0 { self.updateCounts() }
+                }
+            }
+        }
+    }
+
+    func refresh() {
+        guard let editor, !stopped else { return }
+        let moved = editorIndex != editor.index
+        editorIndex = editor.index
+        let changed = tiles.refreshPicks()
+        if moved {
+            reveal(editorIndex)
+        } else if picksOnly && changed {
+            picksOnly = !tiles.picks.isEmpty
+            tiles.rebuild(picksOnly: picksOnly, preserving: selectedIndex)
+        }
+        updateCounts()
+        tiles.needsDisplay = true
+        needsDisplay = true
+    }
+
+    // A direct selection (including an agent selecting the current photo)
+    // must reveal its tile, even if a filter or local cursor had hidden it.
+    func reveal(_ index: Int) {
+        guard !stopped, tiles.files.indices.contains(index) else { return }
+        if picksOnly && !tiles.picks.contains(index) {
+            picksOnly = false
+            updateCounts()
+        }
+        tiles.rebuild(picksOnly: picksOnly, preserving: index)
+    }
+
     private func updateCounts() {
-        let count = tiles.notes.values.filter(\.pick).count
         all.title = "All  \(tiles.files.count)"
-        picks.title = remaining > 0 ? "Picks  …" : "Picks  \(count)"
-        picks.isEnabled = remaining == 0 && count > 0
+        let count = tiles.picks.count
+        picks.title = loadingPicks && count == 0 ? "Picks  …" : "Picks  \(count)"
+        picks.isEnabled = count > 0
+        picks.state = picksOnly ? .on : .off
+        all.state = picksOnly ? .off : .on
+    }
+
+    @discardableResult
+    func setPicksOnly(_ enabled: Bool) -> Bool {
+        guard !stopped, !enabled || !tiles.picks.isEmpty else { return false }
+        picksOnly = enabled
+        updateCounts()
+        tiles.rebuild(picksOnly: enabled, preserving: selectedIndex)
+        return true
     }
 
     @objc private func filterChanged(_ sender: NSButton) {
-        tiles.rebuild(picksOnly: sender === picks, preserving: selectedIndex)
+        setPicksOnly(sender === picks)
         window?.makeFirstResponder(self)
     }
 
-    @objc func dismiss() {
-        if let window { window.sheetParent?.endSheet(window, returnCode: .cancel) }
-    }
+    func move(_ offset: Int) { tiles.move(offset) }
 
     func stop() {
+        stopped = true
         scan.cancelAllOperations()
-        tiles.queue.cancelAllOperations()
+        tiles.stop()
     }
 
+    fileprivate func focusForBrowsing() {
+        if let window, window.firstResponder !== self { window.makeFirstResponder(self) }
+    }
+
+    override func mouseDown(with event: NSEvent) { focusForBrowsing() }
+
     override func keyDown(with event: NSEvent) {
-        switch event.keyCode {
-        case 123: tiles.move(-1)
-        case 124: tiles.move(1)
-        case 125: tiles.move(tiles.columns)
-        case 126: tiles.move(-tiles.columns)
-        case 36, 76: tiles.choose()
-        case 53: dismiss()
-        default:
-            if event.charactersIgnoringModifiers?.lowercased() == "g" { dismiss() }
-            else { super.keyDown(with: event) }
-        }
+        guard let editor, !editor.saving, !stopped else { return }
+        if (123...126).contains(event.keyCode) { tiles.arrow(event.keyCode) }
+        else { editor.key(event) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
-        box(bounds, canvas)
-        surface(track, .track)
-        textLabel("Review", CGRect(x: 24, y: 0, width: 180, height: 63), .brand, ink)
-        box(CGRect(x: 0, y: 63, width: bounds.width, height: 1), rule)
-        textLabel("Click to compare     ·     Arrow keys to browse     ·     Return to open     ·     Esc to close",
-              CGRect(x: 0, y: bounds.height - 33, width: bounds.width, height: 33), .caption, muted, .center)
+        box(dirtyRect.intersection(bounds), canvas)
+        surface(bar.filter.gridRect, .track)
+        let hint = editor?.batchProgress ?? editor?.notice ?? "Arrow keys to browse     ·     Click or press Return to compare"
+        textLabel(hint, bar.hint.gridRect, .caption, muted, .right)
+        box(bar.divider.gridRect, rule)
+    }
+}
+
+// Check both pending and cached images against the live edit. Changes to
+// stars or notes can retain the same thumbnail without a second decode.
+private struct GridVersion: Equatable {
+    let source: String?
+    let edit: Edit?
+    let dirty: Bool
+
+    init(_ doc: Draft?) {
+        source = doc?.record.sourceDigest
+        edit = doc?.revision.edit
+        dirty = doc?.dirty == true
+    }
+}
+
+private final class GridThumbnail {
+    let version: GridVersion
+    let image: CGImage?
+    init(_ version: GridVersion, _ image: CGImage?) {
+        self.version = version
+        self.image = image
     }
 }
 
 final class ReviewTiles: NSView {
+    private weak var editor: Editor?
     let files: [URL]
-    var notes: [Int: ReviewNote]
-    let queue = OperationQueue()
-    private let drafts: [URL: Draft]
-    private let cache = NSCache<NSNumber, CGImage>()
+    private let indices: [URL: Int]
+    var archivedPicks = Set<Int>()
+    private(set) var picks = Set<Int>()
+    private let queue = OperationQueue()
+    private let cache = NSCache<NSNumber, GridThumbnail>()
     private var pending = Set<Int>()
-    private var unavailable = Set<Int>()
     private var order = [Int]()
     private var cursor = 0
-    private let viewport: CGSize
+    private var hover = -1
+    private var tracking: NSTrackingArea?
+    private var viewport: CGSize
     private var layoutGrid: iris_ReviewGrid
     var columns: Int { Int(layoutGrid.columns) }
     override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
     var selectedIndex: Int? { order.indices.contains(cursor) ? order[cursor] : nil }
 
     init(editor: Editor, size: CGSize) {
+        self.editor = editor
         files = editor.files
-        drafts = editor.drafts
-        notes = Dictionary(uniqueKeysWithValues: editor.files.enumerated().compactMap { i, url in
-            editor.drafts[url]?.review.map { (i, $0) }
-        })
+        indices = Dictionary(uniqueKeysWithValues: files.enumerated().map { ($0.element, $0.offset) })
         viewport = size
         layoutGrid = iris_review_grid(size.width, size.height, Int32(files.count))
         super.init(frame: CGRect(origin: .zero, size: size))
@@ -196,44 +271,109 @@ final class ReviewTiles: NSView {
 
     required init?(coder: NSCoder) { fatalError("Use init(editor:size:)") }
 
+    func stop() {
+        queue.cancelAllOperations()
+        highlight(-1)
+        editor = nil
+        cache.removeAllObjects()
+    }
+
+    func refreshPicks() -> Bool {
+        guard let editor else { return false }
+        var next = archivedPicks
+        for (url, doc) in editor.drafts {
+            guard let i = indices[url] else { continue }
+            if doc.review?.pick == true { next.insert(i) }
+            else { next.remove(i) }
+        }
+        if next == picks { return false }
+        picks = next
+        return true
+    }
+
     func rebuild(picksOnly: Bool, preserving index: Int?) {
-        order = files.indices.filter { !picksOnly || notes[$0]?.pick == true }
-        cursor = order.firstIndex(of: index ?? -1) ?? 0
+        if picksOnly { order = picks.sorted() }
+        else if order.count != files.count { order = Array(files.indices) }
+        cursor = index.flatMap(position) ?? 0
+        reflow()
+    }
+
+    private func position(of index: Int) -> Int? {
+        if order.indices.contains(index), order[index] == index { return index }
+        return order.firstIndex(of: index)
+    }
+
+    func resize(to size: CGSize) {
+        guard size != viewport else { return }
+        viewport = size
+        reflow()
+    }
+
+    private func reflow() {
         layoutGrid = iris_review_grid(viewport.width, viewport.height, Int32(order.count))
         setFrameSize(CGSize(width: viewport.width, height: layoutGrid.height))
         if !order.isEmpty { scrollToVisible(rect(cursor).insetBy(dx: -6, dy: -6)) }
+        hover = -1
         needsDisplay = true
     }
 
-    private func rect(_ n: Int) -> CGRect {
-        iris_review_tile(&layoutGrid, Int32(n)).rect
+    private func rect(_ n: Int) -> CGRect { iris_review_tile(&layoutGrid, Int32(n)).rect }
+
+    func arrow(_ code: UInt16) {
+        let delta = iris_grid_step(&layoutGrid, Int32(cursor), Int32(code))
+        if delta != 0 { move(Int(delta)) }
     }
 
     func move(_ delta: Int) {
         guard !order.isEmpty else { return }
+        setNeedsDisplay(rect(cursor))
         cursor = max(0, min(order.count - 1, cursor + delta))
         scrollToVisible(rect(cursor).insetBy(dx: -6, dy: -6))
-        needsDisplay = true
+        setNeedsDisplay(rect(cursor))
     }
 
     func choose() {
-        if selectedIndex != nil, let window { window.sheetParent?.endSheet(window, returnCode: .OK) }
+        if let selectedIndex, editor?.saving == false { editor?.openGridPhoto(selectedIndex) }
     }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    private func hit(_ event: NSEvent) -> Int {
+        let point = convert(event.locationInWindow, from: nil)
+        return Int(iris_review_hit(&layoutGrid, point.x, point.y))
+    }
+
+    private func highlight(_ n: Int) {
+        guard hover != n else { return }
+        if order.indices.contains(hover) { setNeedsDisplay(rect(hover)) }
+        hover = n
+        if order.indices.contains(n) { setNeedsDisplay(rect(n)) }
+        (n < 0 ? NSCursor.arrow : NSCursor.pointingHand).set()
+    }
+
+    override func mouseEntered(with event: NSEvent) { highlight(hit(event)) }
+    override func mouseMoved(with event: NSEvent) { highlight(hit(event)) }
+    override func mouseExited(with event: NSEvent) { highlight(-1) }
 
     override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        let n = Int(iris_review_hit(&layoutGrid, point.x, point.y))
-        if order.indices.contains(n) {
-            cursor = n
-            choose()
-        }
+        editor?.reviewGrid?.focusForBrowsing()
+        let n = hit(event)
+        guard order.indices.contains(n), editor?.saving == false else { return }
+        cursor = n
+        choose()
     }
 
-    private func fetch(_ index: Int) {
-        guard !unavailable.contains(index), pending.insert(index).inserted else { return }
+    private func fetch(_ index: Int, doc: Draft?, version: GridVersion) {
+        guard pending.insert(index).inserted else { return }
         let url = files[index]
-        let doc = drafts[url]
-        let edit = doc?.dirty == true ? doc?.revision.edit : nil
+        let edit = version.dirty ? version.edit : nil
         let size = doc.map { CGSize(width: $0.info.width, height: $0.info.height) } ?? .zero
         let known = doc?.record
         queue.addOperation { [weak self] in
@@ -242,19 +382,20 @@ final class ReviewTiles: NSView {
             let source = edit == nil ? record?.thumbnailURL : record?.source
             let image = try? AgentImages.thumbnail(source ?? url, size: size, edit: edit, limit: 600)
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, let editor = self.editor else { return }
                 self.pending.remove(index)
-                if let image {
-                    self.cache.setObject(image, forKey: NSNumber(value: index), cost: image.bytesPerRow * image.height)
-                } else { self.unavailable.insert(index) }
-                if let n = self.order.firstIndex(of: index) { self.setNeedsDisplay(self.rect(n)) }
+                if GridVersion(editor.drafts[url]) == version {
+                    let cost = image.map { $0.bytesPerRow * $0.height } ?? 1
+                    self.cache.setObject(GridThumbnail(version, image), forKey: NSNumber(value: index), cost: cost)
+                }
+                if let n = self.position(of: index) { self.setNeedsDisplay(self.rect(n)) }
             }
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
-        box(dirtyRect, canvas)
+        box(dirtyRect.intersection(bounds), canvas)
         let rectToDraw = visibleRect.intersection(dirtyRect)
         guard !rectToDraw.isEmpty else { return }
         let start = Int(iris_review_row(&layoutGrid, rectToDraw.minY, false))
@@ -262,28 +403,31 @@ final class ReviewTiles: NSView {
         guard start < end else { return }
         for n in start..<end {
             let i = order[n]
-            let r = rect(n)
+            var tile = iris_review_tile(&layoutGrid, Int32(n))
+            let r = tile.rect
             guard r.intersects(rectToDraw) else { continue }
             let url = files[i]
-            let accent = Palette.current.accent
-            box(r, body, 6)
-            surface(r, .thumbnail, selected: cursor == n)
-            let frame = CGRect(x: r.minX + 6, y: r.minY + 6, width: r.width - 12, height: r.height - 40)
+            let doc = editor?.drafts[url]
+            let version = GridVersion(doc)
+            let pick = picks.contains(i)
+            let content = iris_grid_tile(&tile, pick, version.dirty)
+            let frame = content.photo.gridRect
+            box(r, hover == n ? raised : body, 6)
+            surface(r, .thumbnail, selected: cursor == n, hot: hover == n)
             box(frame, canvas, 3)
-            if let image = cache.object(forKey: NSNumber(value: i)) {
-                let scale = min(frame.width / CGFloat(image.width), frame.height / CGFloat(image.height))
-                let w = CGFloat(image.width) * scale
-                let h = CGFloat(image.height) * scale
-                drawImage(image, in: CGRect(x: frame.midX - w/2, y: frame.midY - h/2, width: w, height: h))
-            } else if unavailable.contains(i) {
-                textLabel("Unavailable", frame, .caption, muted, .center)
-            } else { fetch(i) }
-            let caption = CGRect(x: frame.minX + 6, y: frame.maxY, width: frame.width - 38, height: 34)
-            textLabel("\(i + 1)    \(url.lastPathComponent)", caption, .caption, cursor == n ? ink : muted, .left, mono: true)
-            if notes[i]?.pick == true { symbol("star.fill", CGPoint(x: r.maxX - 19, y: caption.midY), 11, accent) }
-            if drafts[url]?.dirty == true {
-                box(CGRect(x: r.maxX - 18, y: r.minY + 11, width: 7, height: 7), accent, 3.5)
-            }
+            if let cached = cache.object(forKey: NSNumber(value: i)), cached.version == version {
+                if let image = cached.image {
+                    let scale = min(frame.width / CGFloat(image.width), frame.height / CGFloat(image.height))
+                    let w = CGFloat(image.width) * scale
+                    let h = CGFloat(image.height) * scale
+                    drawImage(image, in: CGRect(x: frame.midX - w/2, y: frame.midY - h/2, width: w, height: h))
+                } else { textLabel("Unavailable", frame, .caption, muted, .center) }
+            } else { fetch(i, doc: doc, version: version) }
+            let caption = content.caption.gridRect
+            textLabel("\(i + 1)    \(url.lastPathComponent)", caption, .control, cursor == n ? ink : muted, .left, mono: true)
+            let accent = Palette.current.accent
+            if pick { symbol("star.fill", CGPoint(x: content.star_x, y: caption.midY), 11, accent) }
+            if version.dirty { box(CGRect(x: content.dot_x - 3, y: caption.midY - 3, width: 6, height: 6), accent, 3) }
         }
     }
 }

@@ -1,6 +1,56 @@
 import AppKit
 
 extension Editor {
+    func setGrid(_ visible: Bool) {
+        guard visible != (reviewGrid != nil), !saving, drag == nil else { return }
+        if visible {
+            guard !files.isEmpty else { return }
+            focus = false
+            cancelGesture()
+            setHover(0)
+            let top = iris_header_height()
+            let gallery = ReviewGrid(editor: self, size: CGSize(width: bounds.width, height: bounds.height - top))
+            gallery.setFrameOrigin(CGPoint(x: 0, y: top))
+            reviewGrid = gallery
+            addSubview(gallery)
+            window?.makeFirstResponder(gallery)
+        } else {
+            reviewGrid?.stop()
+            reviewGrid?.removeFromSuperview()
+            reviewGrid = nil
+            window?.makeFirstResponder(self)
+            updateTone()
+        }
+        needsDisplay = true
+    }
+
+    func openGridPhoto(_ position: Int) {
+        guard reviewGrid != nil, files.indices.contains(position), !saving else { return }
+        navigate(.compare, selection: position)
+    }
+
+    // Menu items and tabs select a destination. Only keyboard shortcuts
+    // toggle or go back. Agent requests retain the revision-checked file.
+    func navigate(_ destination: Workspace, selection: Int? = nil) {
+        guard !saving, drag == nil, !files.isEmpty else { return }
+        if destination == .grid { setGrid(true); return }
+        if workspace == destination && !focus && zoom == nil { return }
+        setGrid(false)
+        canvasView = destination
+        if destination != .compare { lastPanel = destination }
+        focus = false
+        lastChange = nil
+        scrollAmount = 0
+        setHover(0)
+        backdrop.clear()
+        if let selection, selection != index { select(selection) }
+        else { cancelGesture() }
+    }
+
+    func setCompare(_ enabled: Bool) {
+        navigate(enabled ? .compare : lastPanel)
+    }
+
     private func route(_ id: Int32) -> Int32 {
         guard !saving else { return 0 }
         let allowed: Bool
@@ -11,11 +61,13 @@ extension Editor {
         case 13:
             guard let doc = draft else { return 0 }
             allowed = !doc.revision.matches(doc.revision.changed(13, Double(mode)))
+        case 16, 19: allowed = hasCompareOutline && !(canMatchCrop && matchCrop)
+        case 34: allowed = canMatchCrop
         case 14: allowed = draft?.record.edit != nil
-        case 17: allowed = drafts.values.contains(where: \.dirty)
+        case 17: allowed = draft?.dirty == true || drafts.values.contains(where: \.dirty)
         default: allowed = true
         }
-        return iris_route(id, Int32(index), Int32(files.count), comparing, focus, preview != nil, allowed)
+        return iris_route(id, Int32(index), Int32(files.count), workspace.rawValue, focus, preview != nil, allowed)
     }
 
     func canUse(_ id: Int32) -> Bool { route(id) != 0 }
@@ -26,13 +78,14 @@ extension Editor {
         7: "Previous photo   ←", 8: "Next photo   →", 10: "Crop and straighten   C", 11: "Light and color   E",
         12: "Swap aspect orientation   X", 13: "Reset this panel", 14: "Restore original   R",
         15: "Compare before and after   V", 16: "Toggle the crop outline   O", 17: "Save all edits…",
-        18: "Review photos and picks   G",
+        18: "Review photos and picks   G", 34: "Use the same framing to compare light and color   M",
         30: "Drag the scale or scroll to straighten. Shift for precision. Double-click to level.",
         31: "Draw a line along a horizon or a vertical edge   H", 40: "Rule of thirds", 41: "Golden ratio",
         32: "Rotate left   ⌘[", 33: "Rotate right   ⌘]", 42: "Fine grid", 43: "Hide guides",
     ]
 
     func hint(_ id: Int32) -> String? {
+        if id == 1, let folder { return folder.lastPathComponent + "   ⌘O" }
         if id == 6, let doc = draft, doc.format.isCompanion, doc.dirty && doc.savePlan != 0 {
             return "Save \(doc.record.outputURL.lastPathComponent) beside the original   ⌘S"
         }
@@ -79,6 +132,7 @@ extension Editor {
 
     func track(_ e: NSEvent) {
         let p = pointer(e)
+        if reviewGrid != nil && p.y >= iris_header_height() { setHover(0); return }
         let target = item(at: p)
         setHover(target?.id ?? 0)
         guard let target, canUse(target.id) else { NSCursor.arrow.set(); return }
@@ -97,7 +151,7 @@ extension Editor {
         setPressed(0)
         let p = pointer(e)
         guard let t = item(at: p) else {
-            if p.y < 60 { window?.performDrag(with: e) }
+            if p.y < iris_header_height() { window?.performDrag(with: e) }
             return
         }
         guard canUse(t.id), drag == nil else { return }
@@ -192,7 +246,7 @@ extension Editor {
     }
 
     func change(_ id: Int32, _ a: Double, coalesce: Bool = false) {
-        guard let doc = draft, !saving, !comparing else { return }
+        guard let doc = draft, !saving, !comparing, reviewGrid == nil else { return }
         let old = doc.revision
         doc.revision = old.changed(id, a)
         let now = ProcessInfo.processInfo.systemUptime
@@ -205,10 +259,29 @@ extension Editor {
         updateTone()
     }
 
+    // UI actions are gated by the active workspace. A revision-checked
+    // agent can also address the selected document while browsing Grid.
+    @discardableResult
+    func travelHistory(forward: Bool) -> Bool {
+        guard !saving, drag == nil, let doc = draft, preview != nil,
+              !(forward ? doc.redo : doc.undo).isEmpty else { return false }
+        lastChange = nil
+        before = false
+        zoom = nil
+        horizon = false
+        doc.travel(forward: forward)
+        updateTone()
+        return true
+    }
+
     func action(_ command: Int32, fromMouse: Bool = false) {
         if !fromMouse { setPressed(0) }
         let id = route(command)
         guard id != 0, drag == nil else { return }
+        if let destination = Workspace.allCases.first(where: { $0.command == id }) {
+            navigate(destination, selection: reviewGrid?.selectedIndex)
+            return
+        }
         defer { needsDisplay = true }
         lastChange = nil
         zoom = nil
@@ -216,24 +289,17 @@ extension Editor {
         if id != 31 { horizon = false }
         switch id {
         case 1: choose()
-        case 2, 3:
-            draft?.travel(forward: id == 3)
-            updateTone()
+        case 2, 3: travelHistory(forward: id == 3)
         case 5: focus.toggle()
         case 6: save(advance: false)
-        case 10, 11:
-            setCompare(false)
-            mode = id - 10
-            focus = false
-            updateTone()
         case 12, 13, 20...25, 32, 33: change(id, Double(mode))
         case 14: save(advance: false, restore: true)
-        case 15: setCompare(!comparing)
+        case 34: matchCrop.toggle()
         case 16: compareOutline.toggle()
         case 17: saveAllDrafts()
-        case 18: showReviewGrid()
         case 31:
-            mode = 0
+            canvasView = .crop
+            lastPanel = .crop
             focus = false
             horizon.toggle()
         case 40...43: grid = id - 40
@@ -246,7 +312,17 @@ extension Editor {
         if e.keyCode != 53 && (saving || drag != nil || e.modifierFlags.contains(.command)) { return }
         setPressed(0)
         let bytes = e.charactersIgnoringModifiers?.utf8
-        let ascii = bytes?.count == 1 ? Int32(bytes?.first ?? 0) : 0
+        var ascii = bytes?.count == 1 ? Int32(bytes?.first ?? 0) : 0
+        if ascii == 71 || ascii == 103 { ascii = e.modifierFlags.contains(.shift) ? 71 : 103 }
+        if let gallery = reviewGrid {
+            switch e.keyCode {
+            case 53: setGrid(false); return
+            case 36, 76:
+                if !e.isARepeat, let chosen = gallery.selectedIndex { openGridPhoto(chosen) }
+                return
+            default: break
+            }
+        }
         let command = iris_key(Int32(e.keyCode), ascii, e.isARepeat, comparing, focus, mode, grid)
         switch command {
         case 0: return
@@ -254,9 +330,12 @@ extension Editor {
             if zoom == nil && drag == nil && !horizon { focus = false }
             cancelGesture()
         case -2: save(advance: true)
+        case -5: navigate(lastPanel)
+        case 18: setGrid(reviewGrid == nil)
         case -3, -4:
             change(30, (draft?.revision.number(30) ?? 0) + (command == -3 ? -0.1 : 0.1), coalesce: true)
         case 4:
+            guard canUse(4) else { return }
             before = true
             needsDisplay = true
         case 90: shortcuts()
@@ -295,7 +374,8 @@ extension Editor {
             V / O      Compare before and after / Toggle crop outline
             X             Swap crop orientation
             ⌘[ / ⌘]   Rotate left / right
-            G             Cycle guides or open Grid in Compare
+            G             Toggle the photo grid     ⇧G  Cycle guides
+            M             Match crop in Compare to check light and color
             H             Trace a horizon or vertical edge
             [  ]            Straighten by 0.1°
             Space     Hold for original
@@ -303,7 +383,7 @@ extension Editor {
             Esc          Cancel gesture or return to editor
             ⌘Z          Undo     ⇧⌘Z  Redo
             ⌘S          Save this edit
-            Return    Save and advance
+            Return    Open a Grid selection, otherwise save and advance
             R             Restore the original
 
             Drag crop edges to resize. Option-drag to draw a new crop. Double-click the photo for detail, or a slider to reset. Shift-drag for finer control.

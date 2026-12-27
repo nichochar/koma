@@ -3,7 +3,7 @@
 <p align="center"><strong>An agent-first photo editor for Mac.</strong><br>Give your agent the first pass. See every crop, read why it works, and finish it by hand.</p>
 
 <p align="center">
-  <a href="https://getkoma.pages.dev/download/v1.4.1/Koma-macOS-arm64.zip"><strong>Download Koma for Mac</strong></a> ·
+  <a href="https://getkoma.pages.dev/download/v1.5.0/Koma-macOS-arm64.zip"><strong>Download Koma for Mac</strong></a> ·
   <a href="https://getkoma.pages.dev/">Try the demo</a> ·
   <a href="#connect-your-agent">Connect an agent</a> ·
   <a href="skills/koma-review/SKILL.md">Review skill</a> ·
@@ -21,8 +21,8 @@ I built Koma for the gap between getting JPEGs off my camera and syncing them. I
 
 ## Get started
 
-1. **[Download the Mac ZIP](https://getkoma.pages.dev/download/v1.4.1/Koma-macOS-arm64.zip)**, unzip it and drag **Koma.app** to **Applications**.
-2. Open Koma. The public build is ad-hoc signed and **hasn't been notarized by Apple**. If macOS blocks it, first verify the download against the [release checksums](https://github.com/nichochar/koma/releases/download/v1.4.1/SHA256SUMS). If you trust it, follow [Apple's Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. You can also [build locally](#build-from-source).
+1. **[Download the Mac ZIP](https://getkoma.pages.dev/download/v1.5.0/Koma-macOS-arm64.zip)**, unzip it and drag **Koma.app** to **Applications**.
+2. Open Koma. The public build is ad-hoc signed and **hasn't been notarized by Apple**. If macOS blocks it, first verify the download against the [release checksums](https://github.com/nichochar/koma/releases/download/v1.5.0/SHA256SUMS). If you trust it, follow [Apple's Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. You can also [build locally](#build-from-source).
 3. Press **⌘O** and choose a folder of photos. Opening a single photo also makes its neighbors in that folder available. Start with a copy of a small shoot.
 4. **[Connect an agent](#connect-your-agent)** or press **C** and drag a crop yourself. Koma works offline for manual editing.
 
@@ -40,7 +40,7 @@ codex mcp add koma -- /Applications/Koma.app/Contents/MacOS/koma-mcp mcp
 
 **For other MCP clients**, use **Agents → Connect an Agent… → Copy MCP command**. Choose a client that can show the model image results. The [agent guide](editor/Automation.md#connect-a-client) includes configuration, CLI examples and the full `iris_` tool reference.
 
-**Add the optional [Koma Review skill](skills/koma-review/SKILL.md)** to teach Codex how to frame a sequence, check each result and leave useful notes. [Download the skill ZIP](https://getkoma.pages.dev/download/v1.4.1/koma-review.zip) and put the unzipped `koma-review` folder in `~/.agents/skills/`. Or run this from the source checkout for a first install.
+**Add the optional [Koma Review skill](skills/koma-review/SKILL.md)** to teach Codex how to frame a sequence, check each result and leave useful notes. [Download the skill ZIP](https://getkoma.pages.dev/download/v1.5.0/koma-review.zip) and put the unzipped `koma-review` folder in `~/.agents/skills/`. Or run this from the source checkout for a first install.
 
 ```sh
 mkdir -p ~/.agents/skills
@@ -53,11 +53,14 @@ Start a fresh chat with Koma open. Try **“Use $koma-review on this folder. Kee
 
 ## Take over at any point
 
+**Crop · Adjust · Compare · Grid** stay in the same place as you work. Compare shows the camera original and the current result with the actual changes underneath, whether you moved the sliders or an agent did.
+
 | I want to… | In Koma |
 | --- | --- |
-| Review the whole shoot | **V** for Compare, then **G** for the grid. Choose **Picks** to see the stars. |
+| Review the whole shoot | **G** opens Grid from any view. Choose **Picks** to see the stars. Click a photo to compare it. |
+| Review light and color | **V** opens Compare. If the framing also changed, **M** matches the crop on both sides. |
 | See exactly what was cut | Toggle **O** in Compare or hold **Space** for the original. |
-| Refine a draft | **C** to crop, **H** to trace a horizon, **E** for light and color. |
+| Refine a draft | **C** to crop, **⇧G** to cycle guides, **H** to trace a horizon, **E** for light and color. |
 | Undo the last edit on this photo | **⌘Z** works for your edits and the agent's. |
 | Keep one or all | **⌘S** saves the current draft. **⇧⌘S** reviews all pending edits, including unstarred and manual drafts. |
 | Get the camera file back | **R** asks for confirmation before restoring the original. |
@@ -68,6 +71,13 @@ Start a fresh chat with Koma open. Try **“Use $koma-review on this folder. Kee
 <summary>See the light and color controls</summary>
 
 ![Koma's Adjust panel beside an Icelandic sea stack with a histogram and six controls.](docs/assets/koma-adjust.jpg)
+
+</details>
+
+<details>
+<summary>See the whole shoot in Grid</summary>
+
+![Twelve North Atlantic photos in the same window, with a filter for the two starred picks.](docs/assets/koma-grid.jpg)
 
 </details>
 

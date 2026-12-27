@@ -1,5 +1,11 @@
 # Editor performance
 
+## Koma 1.5.0
+
+The editor now draws four view labels and their icons in one toolbar. It caches fixed label widths. The existing benchmark repaints the top 52 points of the window at 2×. The median rose from 0.24 to 0.36 ms across 40 samples. A full crop redraw took 5.17 ms, down from 6.38 ms across 30 samples.
+
+These runs used the same 12 generated 40 MP photos. They measure offscreen drawing and exclude presentation. Timings vary with system load. See [1.4.1 samples](../docs/benchmarks/v1.4.1.json) and [1.5.0 samples](../docs/benchmarks/v1.5.0.json).
+
 ## Koma 1.4.1
 
 For the interface update, I reran the previous build and the new build on the same M4 Pro with the same 12 generated 40 MP JPEGs. The median full 2× crop redraw went from 7.16 to 6.38 ms over 30 samples. The earlier 1.4 run below was faster than either of these, so treat these as a pair of observations. The measurements vary with system load. A square save rose from 374 to 441 ms, while a save with rotation and exposure fell from 297 to 261 ms. Each save test has only four samples.

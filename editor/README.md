@@ -28,12 +28,14 @@ Hold Shift for finer control. Double-click the scale or a color slider to reset 
 | C / E | Crop or adjust light and color |
 | V | Switch between editing and Compare |
 | O | Toggle the framing outline in Compare |
-| G | Open the review grid in Compare, or cycle guides while editing |
+| M | Match the framing on both sides when light or color also changed |
+| G | Open Grid or return to the previous view |
+| ⇧G | Cycle the guides in Crop |
 | H | Trace a horizon or vertical edge |
 | X | Swap width and height of the crop |
 | [ / ] | Straighten by 0.1° |
 | ⌘[ / ⌘] | Rotate a quarter turn |
-| Space | Hold to see the full camera original |
+| Space | Hold for the original, with the same framing when Match crop is on |
 | F | Toggle a clean view of the edited photo |
 | Double-click in Crop | Inspect the preview at 2.5× |
 | Esc | Cancel a gesture or leave detail view |
@@ -61,13 +63,21 @@ and show me why in Compare.” On a Mac with the `koma-review` Codex skill,
 you can ask for the usual Koma pass. Agents can inspect, preview and stage
 up to six different edits per request without changing your selection.
 
-Press **V** to compare the camera original with the current draft or saved
-edit. Click the left photo to toggle its crop outline or the right one to
-see the result alone. The note beneath the photos explains the edit.
-Changing the photo by hand clears the old explanation. Undo brings it back.
-In Compare, press **G** to see the whole shoot, including unsaved crops.
-Choose **Picks** to narrow the grid to the starred frames. Click a photo
-or use the arrows and Return to open it in Compare.
+Use the same switcher for **Crop**, **Adjust**, **Compare** and **Grid**.
+Press **V** to compare the camera original with the draft or saved edit.
+The values below the photos show changes to framing, light and color.
+An agent’s note explains its choices. Changing the photo by hand clears
+the old explanation. Undo brings it back.
+
+If the crop changed, click the left photo to toggle its outline. Click the
+right photo to see the result alone. For a mix of framing and color edits,
+press **M** to match the crop on both sides and judge color in isolation.
+
+Press **G** from any view to browse the shoot in the same window.
+Choose **Picks** to narrow Grid to the starred frames. Use the arrows to
+browse, then click a photo or press Return to compare. Crop and Adjust
+open the highlighted photo directly. Escape or **G** takes you back to
+your previous view and photo.
 
 **Save All** includes your manual edits as well as agent drafts, even when
 you were browsing picks. Check the counts in the confirmation first.
