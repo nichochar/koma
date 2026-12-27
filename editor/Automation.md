@@ -1,0 +1,177 @@
+# Editing with agents in Koma
+
+Open Koma and select a photo or shoot. A connected agent can work in the
+same window. Here are three ways to start.
+
+- “Try a close portrait and a wider crop. Tell me which you prefer and why. Leave my draft alone.”
+- “Straighten this against the doorframe, lift the shadows a little and leave it open for me.”
+- “Look at frames 15 through 24. Pick the two strongest expressions and crop those. Don't save anything.”
+
+A proposal gives the agent a rendered image without changing your window.
+An applied edit appears immediately, with an accent-colored dot in the filmstrip.
+On the selected photo, **⌘Z** undoes the whole edit, including its review note.
+You can adjust the crop by hand, open Compare to see the original beside the
+draft, then save with **⌘S**. Drafts stay in memory while you browse the
+open shoot. Save the ones you want before leaving the folder or quitting.
+
+## Choose the agent's access
+
+The **Agents** menu remembers the last choice on this Mac.
+
+| Mode | What local clients can do |
+| --- | --- |
+| Pause Access | Disconnect the local socket and block new requests. A save already in progress can finish. |
+| Drafts Only (default) | See photo previews and filenames, navigate, change the view, edit drafts and use the shared undo and redo history. |
+| Edit and Save | Also save or restore an individual JPEG by exact filename and revision. |
+
+The MCP helper runs locally over standard input and output. It connects to
+a Unix socket restricted to your Mac account. Any local process running
+as that user with socket access can use the enabled operations. Koma opens
+no network listener. A connected agent can send returned images, filenames
+and other tool results to its model provider. The preview renderer omits
+camera EXIF and GPS metadata. The subject matter remains visible.
+
+Tools operate on the open shoot. To switch folders, drop a folder or JPEG
+on Koma, press **⌘O**, or ask an agent to bring up the Mac file picker.
+The protocol accepts no arbitrary filesystem paths. The agent can't change
+its own access level. There is no sync or delete command.
+
+Saving and restoring use the same archive as the Mac controls. Both
+replace the visible JPEG under its existing name. Agents are instructed to
+leave edits as drafts unless asked to save. In **Edit and Save**, explicit
+tool calls can write without an additional confirmation dialog. Choose
+**Drafts Only** to enforce review. See [What Save does](README.md#what-save-does)
+for JPEG quality, metadata and recovery.
+
+## Connect a client
+
+Under **Agents → Connect an Agent…**, choose **Copy MCP command**. For
+a client that takes separate fields, the program is `/usr/bin/python3`
+with arguments `-I`, the absolute path to
+`Koma.app/Contents/Resources/iris.py`, and `mcp`. The helper needs only
+Python's standard library and supports stdio tool discovery while Koma is
+closed. Use the Python supplied with the Xcode command-line tools.
+
+For Codex, the project-local entry in a trusted checkout's
+`.codex/config.toml` looks like this. Replace the example path with the
+actual app location. Keep this local file out of version control.
+
+```toml
+[mcp_servers.koma]
+command = "/usr/bin/python3"
+args = ["-I", "/absolute/path/to/Koma.app/Contents/Resources/iris.py", "mcp"]
+```
+
+Open a fresh chat in the project if an existing chat hasn't picked up the
+tools. The bundled helper is called `iris.py` and the MCP tools use the
+`iris_` prefix for compatibility. Use the `koma` server name in your client.
+
+## Tool reference
+
+| Tool | Use |
+| --- | --- |
+| `iris_open` | Launch or focus Koma. Pass `choose: true` to present the native picker. |
+| `iris_state` | Get the current selection, revision, crop, tones, review note, view, save plan, access and undo status. No image. |
+| `iris_list` | List up to 200 filenames, indices, unsaved flags and known review notes. Indices start at 1. |
+| `iris_contact_sheet` | See up to 12 numbered thumbnails, including drafts, without changing selection. |
+| `iris_batch` | Inspect, propose or apply drafts on up to six indexed photos without moving selection. |
+| `iris_select` | Choose an index, filename or direction. Other drafts stay in memory. |
+| `iris_preview` | Inspect the edited frame, original or dimmed crop overlay as JPEG. |
+| `iris_edit` | Try a proposal with `preview_only: true` or apply one undoable edit. Both return the result as JPEG. |
+| `iris_history` | Undo or redo one step on the current photo. This includes manual edits. |
+| `iris_view` | Set Crop or Adjust, guides, clean preview, detail zoom, Compare, its crop outline or the interface palette. |
+| `iris_save` | Save a draft and optionally advance. Check the returned `lossless` flag. |
+| `iris_restore` | Replace a clean saved edit with its exact archived original. |
+
+Read `iris_state` and inspect the relevant image before editing. Carry the
+latest `revision` into selection, preview, edit, batch, history, view, save
+and restore requests. Saves and restores also require the exact selected filename.
+If someone changes the selection or draft, inspect the new state and
+preview before replanning. If a request times out, check the current state
+before issuing another command.
+
+The `palette` field in `iris_state` describes the current interface.
+Pass `tide`, `blue_hour`, `iris`, `pollen` or `ember` as `palette` in
+`iris_view` to change the remembered accent when asked. A palette-only
+change keeps the draft, selection and zoom intact.
+
+Set `compare: true` in `iris_view` to see the camera original beside the
+current draft. Set `compare_outline: false` to hide the crop outline on
+the original pane. Both values are reported in `iris_state`.
+
+For crops, measure `[left, top, width, height]` on the clean edited
+preview, using fractions from 0 to 1 with the origin at top left.
+For example, `[0.1, 0.1, 0.8, 0.8]` removes 10% from each edge. Use
+`reset: "crop"` first when measuring on the camera original. The output
+`crop_pixels` is in full-size pixels in the rotated coordinate system.
+It can have a negative origin after a quarter turn. Check the returned
+preview for the exact composition after pixel or JPEG block alignment.
+
+Apply operations in order. Reset, turn, straighten, crop, set an aspect
+ratio, then set tones. Alternatively, trace a horizon or vertical line with
+`horizon: [x1, y1, x2, y2]` on the edited preview in a separate geometry
+step. Angles are absolute clockwise degrees within the current quarter
+turn. Exposure is absolute EV from −2 to +2. Contrast, highlights, shadows,
+warmth and saturation range from −100 to 100. Unspecified tones stay intact.
+
+## Review a shoot in batches
+
+Use `iris_contact_sheet` for an overview and `iris_batch` for specific
+frames. Each batch contains one to six distinct `items` with the one-based
+`index` and exact `filename` from a list or contact sheet. Results follow
+that order. Inspect and proposal calls return a numbered JPEG sheet for
+multiple frames, or a larger JPEG for one frame. Use a single item with
+`max_pixel` up to 1600 to check details.
+
+1. Send `mode: "inspect"` and the current `revision`. Set `kind` to
+   `"edited"`, `"original"` or `"overlay"`. Each photo row includes its
+   own `frame_revision`, current draft settings and any review note.
+2. Send `mode: "preview_only"` with each item's `frame_revision` and
+   its own `edit` object. Use the same crop and tone fields as `iris_edit`.
+   Each row reports the resulting settings under `proposal`. Use
+   `kind: "overlay"` to inspect the proposal's crop boundaries.
+3. When ready, send `mode: "apply"` with the revisions and proposed
+   edit fields. Koma validates the whole batch before applying it.
+   Each changed photo gets one undo step and a new `frame_revision`.
+   Apply returns the resulting draft settings and leaves the JPEGs on disk
+   untouched.
+
+An item can also include a plain-language `reason` of up to 240 characters
+and a Boolean `pick` flag. These fields sit beside `edit` in a batch
+item and at the top level in `iris_edit`. A reason or pick can be added
+without changing pixels. Use an empty reason or `pick: false` to clear
+either field. Pixel changes carry a fresh note when provided. Saving an
+edited JPEG preserves its review note with the saved edit. Notes added to
+an otherwise clean photo stay in the current session.
+
+Use the most recent global `revision` between calls and the
+`frame_revision` for each target. If a revision is stale, inspect the
+affected frames again before retrying. To save a photo after review,
+select it and use `iris_save` with its exact filename and current
+revision.
+
+## Command line
+
+The same tools work from a shell without an MCP client. Drop the `iris_`
+prefix. Run these commands from the repository root with Koma open.
+
+```sh
+/usr/bin/python3 -I editor/iris.py tools
+/usr/bin/python3 -I editor/iris.py state
+/usr/bin/python3 -I editor/iris.py list '{"start":1,"limit":6}'
+```
+
+For a non-mutating visual proposal, use the revision from the current
+photo. Choose a new file in a private temporary directory for the preview.
+The CLI prints JSON and only writes the preview when given `--image`.
+
+```sh
+preview_dir="$(mktemp -d)"
+/usr/bin/python3 -I editor/iris.py edit \
+  '{"revision":"REPLACE_WITH_CURRENT_REVISION","aspect":"4:5","shadows":8,"preview_only":true}' \
+  --image "$preview_dir/portrait.jpg"
+```
+
+Run `editor/build.sh test` to verify the bridge against a generated shoot.
+The test process uses a separate private socket and never connects to the
+running editor.

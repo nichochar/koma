@@ -1,0 +1,318 @@
+namespace iris
+
+@derive(Copy)
+pub struct Box {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+@derive(Copy)
+priv struct Pair { x: f64, y: f64 }
+
+@derive(Copy)
+priv struct Frame {
+    center: Pair
+    half: Pair
+    cosine: f64
+    sine: f64
+}
+
+@derive(Copy)
+priv struct Limit { normal: Pair, bound: f64 }
+
+priv fn add(a: Pair, b: Pair) -> Pair {
+    Pair { x: a.x + b.x, y: a.y + b.y }
+}
+
+priv fn subtract(a: Pair, b: Pair) -> Pair {
+    Pair { x: a.x - b.x, y: a.y - b.y }
+}
+
+priv fn scale(p: Pair, factor: f64) -> Pair {
+    Pair { x: p.x * factor, y: p.y * factor }
+}
+
+priv fn dot(a: Pair, b: Pair) -> f64 {
+    a.x * b.x + a.y * b.y
+}
+
+priv fn center(box: Box) -> Pair {
+    Pair { x: box.x + box.w * 0.5, y: box.y + box.h * 0.5 }
+}
+
+priv fn box_at(p: Pair, size: Pair) -> Box {
+    Box { x: p.x - size.x * 0.5, y: p.y - size.y * 0.5, w: size.x, h: size.y }
+}
+
+priv fn to_source(frame: Frame, point: Pair) -> Pair {
+    let d = subtract(point, frame.center)
+    Pair { x: frame.cosine * d.x + frame.sine * d.y, y: -frame.sine * d.x + frame.cosine * d.y }
+}
+
+priv fn to_canvas(frame: Frame, point: Pair) -> Pair {
+    add(frame.center, Pair {
+        x: frame.cosine * point.x - frame.sine * point.y,
+        y: frame.sine * point.x + frame.cosine * point.y,
+    })
+}
+
+// The crop's half-extents along the rotated image's two local axes.
+priv fn extent(frame: Frame, size: Pair) -> Pair {
+    let c = frame.cosine.abs()
+    let s = frame.sine.abs()
+    Pair { x: (c * size.x + s * size.y) * 0.5, y: (s * size.x + c * size.y) * 0.5 }
+}
+
+priv fn aspect(ratio: f64) -> Pair {
+    if ratio < 1.0 {
+        Pair { x: ratio, y: 1.0 }
+    } else {
+        Pair { x: 1.0, y: 1.0 / ratio }
+    }
+}
+
+priv fn scale_limit(bound: f64, amount: f64, scale_max: f64) -> f64 {
+    if amount > 0.0 && amount * scale_max > bound {
+        std.num.max(0.0, bound / amount)
+    } else {
+        scale_max
+    }
+}
+
+priv fn maximum_scale(frame: Frame, shape: Pair) -> f64 {
+    let half = extent(frame, shape)
+    let upper = 2.0 * (frame.half.x + frame.half.y)
+    let width_bound = scale_limit(frame.half.x, half.x, upper)
+    scale_limit(frame.half.y, half.y, width_bound)
+}
+
+priv fn minimum_scale(shape: Pair, maximum: f64) -> f64 {
+    // Aim for one source pixel on the short side, or the largest feasible size.
+    let short_side = std.num.min(shape.x, shape.y)
+    if short_side * maximum < 1.0 { maximum } else { 1.0 / short_side }
+}
+
+priv fn clamp_center(frame: Frame, desired: Pair, size: Pair) -> Pair {
+    let point = to_source(frame, desired)
+    let half = extent(frame, size)
+    let bound_x = std.num.max(0.0, frame.half.x - half.x)
+    let bound_y = std.num.max(0.0, frame.half.y - half.y)
+    if point.x.abs() <= bound_x && point.y.abs() <= bound_y {
+        return desired
+    }
+    to_canvas(frame, Pair {
+        x: std.num.clamp(point.x, -bound_x, bound_x),
+        y: std.num.clamp(point.y, -bound_y, bound_y),
+    })
+}
+
+priv fn largest(frame: Frame, ratio: f64) -> Box {
+    let shape = if ratio > 0.0 { aspect(ratio) } else {
+        scale(frame.half, 1.0 / std.num.max(frame.half.x, frame.half.y))
+    }
+    box_at(frame.center, scale(shape, maximum_scale(frame, shape)))
+}
+
+priv fn fit(frame: Frame, start: Box, ratio: f64) -> Box {
+    if !start.x.is_finite() || !start.y.is_finite() ||
+        !start.w.is_finite() || !start.h.is_finite() || start.w <= 0.0 || start.h <= 0.0 {
+        return largest(frame, ratio)
+    }
+    let side = std.num.max(start.w, start.h)
+    let current = Pair { x: start.w, y: start.h }
+    let original_shape = scale(current, 1.0 / side)
+    let requested_shape = if ratio > 0.0 { aspect(ratio) } else { original_shape }
+    let same_shape = (original_shape.x - requested_shape.x).abs() <= 1e-12 * requested_shape.x &&
+        (original_shape.y - requested_shape.y).abs() <= 1e-12 * requested_shape.y
+    let target = if same_shape { side } else {
+        // Changing the ratio preserves area until the image bounds require a smaller crop.
+        start.w.sqrt() * start.h.sqrt() / (requested_shape.x * requested_shape.y).sqrt()
+    }
+    let upper = maximum_scale(frame, requested_shape)
+    let adjusted = std.num.clamp(target, minimum_scale(requested_shape, upper), upper)
+    let size = if same_shape && adjusted == side { current } else { scale(requested_shape, adjusted) }
+    let previous = center(start)
+    let position = clamp_center(frame, previous, size)
+    if size.x == start.w && size.y == start.h && position.x == previous.x && position.y == previous.y {
+        return start
+    }
+    box_at(position, size)
+}
+
+priv fn limit(normal: Pair, orientation: Pair, anchor: Pair, half: f64) -> Limit {
+    // Offsets measured from the fixed corner, or the midpoint of the fixed edge.
+    Limit {
+        normal: Pair {
+            x: (normal.x.abs() + normal.x * orientation.x) * 0.5,
+            y: (normal.y.abs() + normal.y * orientation.y) * 0.5,
+        },
+        bound: half - dot(normal, anchor),
+    }
+}
+
+priv fn resize_limits(frame: Frame, anchor: Pair, orientation: Pair) -> [Limit; 4] {
+    let x_axis = Pair { x: frame.cosine, y: frame.sine }
+    let y_axis = Pair { x: -frame.sine, y: frame.cosine }
+    let offset = subtract(anchor, frame.center)
+    [
+        limit(x_axis, orientation, offset, frame.half.x),
+        limit(scale(x_axis, -1.0), orientation, offset, frame.half.x),
+        limit(y_axis, orientation, offset, frame.half.y),
+        limit(scale(y_axis, -1.0), orientation, offset, frame.half.y),
+    ]
+}
+
+priv fn line_limit(limits: [Limit; 4], base: Pair, direction: Pair, upper: f64) -> f64 {
+    let allowed = upper
+    for edge in limits {
+        allowed = scale_limit(edge.bound - dot(edge.normal, base), dot(edge.normal, direction), allowed)
+    }
+    allowed
+}
+
+priv fn satisfies(candidate: Pair, limits: [Limit; 6]) -> bool {
+    for edge in limits {
+        if dot(edge.normal, candidate) > edge.bound + 1e-9 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn distance_squared(a: Pair, b: Pair) -> f64 {
+    let delta = subtract(a, b)
+    dot(delta, delta)
+}
+
+// Orthogonally project the dragged corner onto the feasible size polygon. Its
+// closest point is either on one constraint line or where two lines meet.
+priv fn project_size(desired: Pair, minimum: Pair, bounds: [Limit; 4]) -> Pair {
+    let limits = [
+        bounds[0], bounds[1], bounds[2], bounds[3],
+        Limit { normal: Pair { x: -1.0, y: 0.0 }, bound: -minimum.x },
+        Limit { normal: Pair { x: 0.0, y: -1.0 }, bound: -minimum.y },
+    ]
+    let target = Pair { x: std.num.max(desired.x, minimum.x), y: std.num.max(desired.y, minimum.y) }
+    if satisfies(target, limits) { return target }
+    let best = minimum
+    let distance = distance_squared(best, target)
+    for i in 0..6 {
+        let a = limits[i]
+        let length = dot(a.normal, a.normal)
+        if length > 0.0 {
+            let candidate = subtract(target, scale(a.normal, (dot(a.normal, target) - a.bound) / length))
+            let candidate_distance = distance_squared(candidate, target)
+            if candidate_distance < distance && satisfies(candidate, limits) {
+                best = candidate
+                distance = candidate_distance
+            }
+        }
+        for j in i + 1..6 {
+            let b = limits[j]
+            let determinant = a.normal.x * b.normal.y - a.normal.y * b.normal.x
+            if determinant != 0.0 {
+                let candidate = Pair {
+                    x: (a.bound * b.normal.y - a.normal.y * b.bound) / determinant,
+                    y: (a.normal.x * b.bound - a.bound * b.normal.x) / determinant,
+                }
+                let candidate_distance = distance_squared(candidate, target)
+                if candidate_distance < distance && satisfies(candidate, limits) {
+                    best = candidate
+                    distance = candidate_distance
+                }
+            }
+        }
+    }
+    Pair { x: std.num.max(best.x, minimum.x), y: std.num.max(best.y, minimum.y) }
+}
+
+priv fn anchored(anchor: Pair, orientation: Pair, size: Pair) -> Box {
+    box_at(add(anchor, Pair { x: orientation.x * size.x * 0.5, y: orientation.y * size.y * 0.5 }), size)
+}
+
+priv fn resize(frame: Frame, anchor: Pair, orientation: Pair, desired: Pair, minimum: Pair, ratio: f64) -> Box {
+    let limits = resize_limits(frame, anchor, orientation)
+    let upper = 2.0 * (frame.half.x + frame.half.y)
+    let zero = Pair { x: 0.0, y: 0.0 }
+    let size = if ratio > 0.0 {
+        let direction = aspect(ratio)
+        let floor = std.num.max(minimum.x, minimum.y)
+        let maximum = std.num.max(floor, line_limit(limits, zero, direction, upper))
+        let target = if orientation.x == 0.0 {
+            desired.y / direction.y
+        } else if orientation.y == 0.0 {
+            desired.x / direction.x
+        } else {
+            dot(desired, direction) / dot(direction, direction)
+        }
+        scale(direction, std.num.clamp(target, floor, maximum))
+    } else if orientation.x == 0.0 {
+        let maximum = line_limit(limits, Pair { x: desired.x, y: 0.0 }, Pair { x: 0.0, y: 1.0 }, upper)
+        Pair { x: desired.x, y: std.num.clamp(desired.y, minimum.y, std.num.max(minimum.y, maximum)) }
+    } else if orientation.y == 0.0 {
+        let maximum = line_limit(limits, Pair { x: 0.0, y: desired.y }, Pair { x: 1.0, y: 0.0 }, upper)
+        Pair { x: std.num.clamp(desired.x, minimum.x, std.num.max(minimum.x, maximum)), y: desired.y }
+    } else {
+        project_size(desired, minimum, limits)
+    }
+    anchored(anchor, orientation, size)
+}
+
+priv fn handle_direction(handle: i32) -> Pair {
+    let x = if handle == 1 || handle == 7 || handle == 8 { -1.0 } else if handle == 3 || handle == 4 || handle == 5 { 1.0 } else { 0.0 }
+    let y = if handle >= 1 && handle <= 3 { -1.0 } else if handle >= 5 && handle <= 7 { 1.0 } else { 0.0 }
+    Pair { x, y }
+}
+
+priv fn draw(frame: Frame, start: Box, delta: Pair, ratio: f64) -> Box {
+    let orientation = Pair {
+        x: if delta.x < 0.0 { -1.0 } else { 1.0 },
+        y: if delta.y < 0.0 { -1.0 } else { 1.0 },
+    }
+    let shape = if ratio > 0.0 { aspect(ratio) } else { Pair { x: 1.0, y: 1.0 } }
+    let floor = minimum_scale(shape, maximum_scale(frame, shape))
+    let size = scale(shape, floor)
+    let offset = Pair { x: orientation.x * size.x * 0.5, y: orientation.y * size.y * 0.5 }
+    let origin = Pair { x: start.x, y: start.y }
+    let anchor = subtract(clamp_center(frame, add(origin, offset), size), offset)
+    let minimum = if ratio > 0.0 { Pair { x: floor, y: floor } } else { size }
+    resize(frame, anchor, orientation, Pair { x: delta.x.abs(), y: delta.y.abs() }, minimum, ratio)
+}
+
+/// Solve a crop gesture measured in image pixels. The rotated source and crop
+/// share the upright image's center and coordinate system, with positive y down.
+pub fn solve(start: Box, iw: f64, ih: f64, angle: f64, ratio: f64, handle: i32, dx: f64, dy: f64) -> Box {
+    if !iw.is_finite() || !ih.is_finite() || iw <= 0.0 || ih <= 0.0 {
+        return Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    }
+    let degrees = if angle.is_finite() { angle } else { 0.0 }
+    let (sine, cosine) = (degrees * 0.017453292519943295).sin_cos()
+    if sine.abs() < 1e-15 { sine = 0.0 }
+    if cosine.abs() < 1e-15 { cosine = 0.0 }
+    let half = Pair { x: iw * 0.5, y: ih * 0.5 }
+    let frame = Frame { center: half, half, cosine, sine }
+    let aspect_ratio = if ratio.is_finite() && ratio > 0.0 { ratio } else { 0.0 }
+    if handle == -2 { return largest(frame, aspect_ratio) }
+    let delta = Pair { x: if dx.is_finite() { dx } else { 0.0 }, y: if dy.is_finite() { dy } else { 0.0 } }
+    if handle == 9 && start.x.is_finite() && start.y.is_finite() { return draw(frame, start, delta, aspect_ratio) }
+    let fitted = fit(frame, start, aspect_ratio)
+    if handle < 0 || handle > 8 || (delta.x == 0.0 && delta.y == 0.0) { return fitted }
+    let origin = center(fitted)
+    let size = Pair { x: fitted.w, y: fitted.h }
+    if handle == 0 {
+        return box_at(clamp_center(frame, add(origin, delta), size), size)
+    }
+    let orientation = handle_direction(handle)
+    let anchor = subtract(origin, Pair { x: orientation.x * size.x * 0.5, y: orientation.y * size.y * 0.5 })
+    let desired = Pair { x: size.x + orientation.x * delta.x, y: size.y + orientation.y * delta.y }
+    let minimum = if aspect_ratio > 0.0 {
+        let short_side = std.num.min(size.x, size.y)
+        let floor = std.num.max(size.x, size.y) / std.num.max(1.0, short_side)
+        Pair { x: floor, y: floor }
+    } else {
+        Pair { x: std.num.min(size.x, 1.0), y: std.num.min(size.y, 1.0) }
+    }
+    resize(frame, anchor, orientation, desired, minimum, aspect_ratio)
+}

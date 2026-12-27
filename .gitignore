@@ -1,0 +1,17 @@
+.DS_Store
+.local/
+*.app/
+*.xcuserstate
+__pycache__/
+*.py[cod]
+.codex/
+.originals/
+*.[Jj][Pp][Gg]
+*.[Jj][Pp][Ee][Gg]
+*.[Rr][Aa][Ff]
+*.[Hh][Ee][Ii][Cc]
+!docs/assets/koma-*.jpg
+.wrangler/
+.dev.vars*
+.env*
+node_modules/

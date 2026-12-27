@@ -1,0 +1,109 @@
+<p align="center"><img src="docs/assets/koma.png" width="106" alt=""></p>
+<h1 align="center">Koma</h1>
+<p align="center"><strong>An agent-first JPEG editor for Mac.</strong><br>Give your agent the first pass. See every crop, read why it works, and finish it by hand.</p>
+
+<p align="center">
+  <a href="https://github.com/nichochar/koma/releases/latest"><strong>Download Koma for Mac</strong></a> ·
+  <a href="#connect-your-agent">Connect an agent</a> ·
+  <a href="skills/koma-review/SKILL.md">Review skill</a> ·
+  <a href="#build-from-source">Build from source</a>
+  <br><sub>Apple silicon · macOS 15 or later · MIT</sub>
+</p>
+
+![Koma comparing an Icelandic lighthouse photo with a tighter crop. The original shows the crop outline. The draft includes a star and a note about the road.](docs/assets/koma-compare.jpg)
+
+> “Look through this folder. Crop each photo individually, star your favorites, and tell me what you changed. Leave everything as drafts.”
+
+Koma lets you say that to a vision-capable agent and watch the edits appear in a native Mac window. The agent sees contact sheets, tries crops, checks the results and leaves a note on each edit. You share the same sliders, drafts and undo history. Grab a corner yourself or ask for a little more sky.
+
+I built Koma for the gap between getting JPEGs off my camera and syncing them. I wanted to fix a few frames, keep the filenames and move on. There's no catalog to import into or export folder to sort through.
+
+## Get started
+
+1. **[Download the Mac ZIP](https://github.com/nichochar/koma/releases/latest)**, unzip it and drag **Koma.app** to **Applications**.
+2. Open Koma. The public build is ad-hoc signed and **hasn't been notarized by Apple**. If macOS blocks it, first verify the download against the [release checksums](https://github.com/nichochar/koma/releases/latest/download/SHA256SUMS). If you trust it, follow [Apple's Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. You can also [build locally](#build-from-source).
+3. Press **⌘O** and choose a folder of JPEGs. Opening a single JPEG also makes its neighbors in that folder available. Start with a copy of a small shoot.
+4. **[Connect an agent](#connect-your-agent)** or press **C** and drag a crop yourself. Koma works offline for manual editing.
+
+![Open a folder, ask your agent, compare drafts, save the edits.](docs/assets/workflow.svg)
+
+## Connect your agent
+
+Koma ships a local [Model Context Protocol](editor/Automation.md) server. Your agent supplies the vision model. It can do the entire photo workflow through **12 tools**, from the first contact sheet through crop, straighten, light and color, picks, comparison, undo, save and restore. You choose the folder and the agent's access level in Koma.
+
+**For Codex**, with the app in Applications and the Xcode Command Line Tools installed, run this once in Terminal.
+
+```sh
+codex mcp add koma -- /usr/bin/python3 -I /Applications/Koma.app/Contents/Resources/iris.py mcp
+```
+
+**For other MCP clients**, use **Agents → Connect an Agent… → Copy MCP command**. Choose a client that can show the model image results. The [agent guide](editor/Automation.md#connect-a-client) includes configuration, CLI examples and the full `iris_` tool reference.
+
+**Add the optional [Koma Review skill](skills/koma-review/SKILL.md)** to teach Codex how to frame a sequence, check each result and leave useful notes. [Download the skill ZIP](https://github.com/nichochar/koma/releases/latest/download/koma-review.zip) and put the unzipped `koma-review` folder in `~/.agents/skills/`. Or run this from the source checkout for a first install.
+
+```sh
+mkdir -p ~/.agents/skills
+cp -R skills/koma-review ~/.agents/skills/
+```
+
+Start a fresh chat with Koma open. Try **“Use $koma-review on this folder. Keep the horizon level and leave breathing room around the birds. Show me the best one in Compare.”**
+
+**You control writes.** Koma starts in **Agents → Drafts Only**. Switch to **Edit and Save** to let the agent save or restore individual files without another dialog. **Pause Access** disconnects local clients. Any process running under your Mac account with socket access can use enabled tools. Previews omit EXIF and GPS. Your agent may send the pictures, filenames and notes to its model provider.
+
+## Take over at any point
+
+| I want to… | In Koma |
+| --- | --- |
+| Review the whole shoot | **V** for Compare, then **G** for the grid. Choose **Picks** to see the stars. |
+| See exactly what was cut | Toggle **O** in Compare or hold **Space** for the original. |
+| Refine a draft | **C** to crop, **H** to trace a horizon, **E** for light and color. |
+| Undo the last edit on this photo | **⌘Z** works for your edits and the agent's. |
+| Keep one or all | **⌘S** saves one. **⇧⌘S** reviews all pending edits, including unstarred and manual drafts. |
+| Get the camera file back | **R** asks for confirmation before restoring the original. |
+
+![Koma cropping a puffin with the rest of the photo dimmed and golden ratio guides visible.](docs/assets/koma-crop.jpg)
+
+<details>
+<summary>See the light and color controls</summary>
+
+![Koma's Adjust panel beside an Icelandic sea stack with a histogram and six controls.](docs/assets/koma-adjust.jpg)
+
+</details>
+
+## What happens to my files?
+
+Drafts live in memory. Save the ones you want before leaving the folder or quitting. Saving replaces the visible JPEG under its existing name and keeps the original bytes in a hidden folder. Reopening a saved edit starts from those original bytes, so repeated adjustments avoid stacking JPEG compression.
+
+![Saving Coast.jpg keeps the edited photo under the same name and the original at .originals/Coast.jpg.](docs/assets/saving.svg)
+
+Keep `.originals` with the shoot. It also holds edit settings and saved notes. Keep a separate backup too. Koma doesn't sync your files. [How saving, metadata and recovery work](editor/README.md#what-save-does)
+
+## What you need
+
+| | Requirements |
+| --- | --- |
+| Mac | Apple silicon (M1 or newer), macOS 15 Sequoia or later. |
+| Photos | JPEGs in one writable local APFS folder. Koma reads one level. RAW, RAF and HEIC aren't supported. |
+| Agents | Python 3.9+ and a vision-capable MCP client. The commands above use Apple's Python from the Command Line Tools (`xcode-select --install`). No pip packages required. |
+| Optional lossless crops | [Homebrew jpeg-turbo](https://formulae.brew.sh/formula/jpeg-turbo) via `brew install jpeg-turbo`. Koma looks for `/opt/homebrew/bin/jpegtran`. |
+
+Eligible upright, unrotated crops can snap to JPEG block boundaries for a lossless save. Without `jpegtran`, or for rotation, tone changes and incompatible files, Koma writes a quality-98 JPEG. File sizes can change. The status bar shows the planned save method and output dimensions.
+
+## Build from source
+
+With the Xcode Command Line Tools installed on an Apple silicon Mac, run
+
+```sh
+git clone https://github.com/nichochar/koma.git
+cd koma
+editor/build.sh
+open Koma.app
+```
+
+The first build downloads [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24), checks its SHA-256 and keeps it under `.local/`. Blood handles geometry, layout and histogram math. Swift handles AppKit, imaging and the file archive. A small Python bridge connects MCP clients to the running app.
+
+- `editor/build.sh test` runs the native tests, a generated shoot and an isolated MCP session in a logged-in Mac desktop session.
+- `editor/bench.sh` runs the [40 MP benchmarks](editor/Performance.md).
+- `editor/package.sh` tests and packages the app, skill and checksums in `.local/dist/`.
+
+[Editor guide](editor/README.md) · [Agent tools](editor/Automation.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Photography credits](docs/photography.md)

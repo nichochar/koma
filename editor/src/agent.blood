@@ -1,0 +1,40 @@
+namespace iris
+
+// Fractions refer to the clean, edited preview. Its coordinate system stays
+// constant when the window is resized or the agent requests a smaller image.
+@export("iris_region")
+pub fn preview_region(mut r: Recipe, x: f64, y: f64, w: f64, h: f64) -> bool {
+    if !(x >= 0.0 && y >= 0.0 && x + w <= 1.000000001 && y + h <= 1.000000001 &&
+         w * r.w >= 1.0 && h * r.h >= 1.0) { return false }
+    let next = Recipe {
+        x: r.x + x * r.w, y: r.y + y * r.h, w: w * r.w, h: h * r.h,
+        lock: 0, flip: 0, ..r.clone()
+    }
+    if !valid(next) { return false }
+    r = move next
+    true
+}
+
+@export("iris_horizon")
+pub fn horizon_line(mut r: Recipe, ax: f64, ay: f64, bx: f64, by: f64) -> bool {
+    let dx = (bx - ax) * r.w
+    let dy = (by - ay) * r.h
+    if !(dx * dx + dy * dy > 64.0) { return false }
+    change(mut r, 31, dx, dy)
+    true
+}
+
+test "agent crop is relative to the visible draft and rejects overflow atomically" {
+    let r = Recipe { iw: 6000.0, ih: 4000.0, x: 1000.0, y: 0.0, w: 4000.0, h: 4000.0,
+        angle: 0.0, exposure: 1.0, contrast: 0.0, highlights: 0.0, shadows: 0.0, warmth: 0.0, saturation: 0.0,
+        lock: 2, flip: 0 }
+    assert preview_region(mut r, 0.25, 0.2, 0.5, 0.6)
+    assert r.x == 2000.0 && r.y == 800.0 && r.w == 2000.0 && r.h == 2400.0
+    assert r.exposure == 1.0 && r.lock == 0
+    assert !preview_region(mut r, 0.5, 0.0, 0.6, 1.0)
+    assert !preview_region(mut r, 0.0, 0.0, 0.0, 0.1)
+    assert r.x == 2000.0 && r.w == 2000.0
+    assert horizon_line(mut r, 0.0, 0.0, 1.0, 0.1)
+    assert r.angle == -6.8 && valid(r)
+    assert preview_region(mut r, 0.25, 0.1, 0.6, 0.7) && valid(r)
+}

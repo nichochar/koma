@@ -1,0 +1,5 @@
+Package {
+    name: "iris"
+    caps: []
+    ffi: Ffi { symbols: ["iris_*"] }
+}

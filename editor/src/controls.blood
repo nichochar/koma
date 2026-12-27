@@ -1,0 +1,304 @@
+namespace iris
+
+// One value per revision. Position is in EXIF-upright pixels, never in preview
+// points. A drag always replays against its starting revision.
+@repr(C)
+pub struct Recipe {
+    iw: f64
+    ih: f64
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+    angle: f64
+    exposure: f64
+    contrast: f64
+    highlights: f64
+    shadows: f64
+    warmth: f64
+    saturation: f64
+    lock: i32
+    flip: i32
+}
+
+@repr(C) @derive(Copy)
+pub struct Projection {
+    x: f64
+    y: f64
+    scale: f64
+}
+
+priv fn bounds_of(r: Recipe) -> Box { Box { x: r.x, y: r.y, w: r.w, h: r.h } }
+
+priv fn place(mut r: Recipe, b: Box) {
+    r.x = b.x
+    r.y = b.y
+    r.w = b.w
+    r.h = b.h
+}
+
+@export("iris_ratio")
+pub fn ratio_of(r: Recipe, preset: i32) -> f64 {
+    let ratio = match preset {
+        1 => r.iw / r.ih,
+        2 => 1.0,
+        3 => 1.5,
+        4 => 0.8,
+        5 => 16.0 / 9.0,
+        _ => 0.0,
+    }
+    if r.flip != 0 && ratio > 0.0 { 1.0 / ratio } else { ratio }
+}
+
+@export("iris_project")
+pub fn project(r: Recipe, area: Item, mode: i32) -> Projection {
+    let crop = mode == 1
+    let pad = if crop { 17.0 } else { 32.0 }
+    let portrait = mode == 0 && turned(r)
+    let width = if crop { r.w } else if portrait { r.ih } else { r.iw }
+    let height = if crop { r.h } else if portrait { r.iw } else { r.ih }
+    let cx = if crop { r.x + width / 2.0 } else { r.iw / 2.0 }
+    let cy = if crop { r.y + height / 2.0 } else { r.ih / 2.0 }
+    let z = ((area.w - 2.0 * pad) / width).min((area.h - 2.0 * pad) / height)
+    Projection { x: area.x + area.w / 2.0 - z * cx, y: area.y + area.h / 2.0 - z * cy, scale: z }
+}
+
+// Indices 1..8 run clockwise from NW. Hit tolerance is constant on screen.
+@export("iris_handle")
+pub fn find_handle(r: Recipe, p: Projection, x: f64, y: f64) -> i32 {
+    let left = p.x + r.x * p.scale
+    let top = p.y + r.y * p.scale
+    let right = left + r.w * p.scale
+    let bottom = top + r.h * p.scale
+    if x < left - 11.0 || x > right + 11.0 || y < top - 11.0 || y > bottom + 11.0 { return 9 }
+    let a = (x - left).abs() < 10.0 && x <= (left + right) / 2.0
+    let b = (x - right).abs() < 10.0 && !a
+    let c = (y - top).abs() < 10.0 && y <= (top + bottom) / 2.0
+    let d = (y - bottom).abs() < 10.0 && !c
+    if a && c { return 1 }
+    if b && c { return 3 }
+    if a && d { return 7 }
+    if b && d { return 5 }
+    if c { return 2 }
+    if b { return 4 }
+    if d { return 6 }
+    if a { return 8 }
+    0
+}
+
+@export("iris_drag")
+pub fn drag_crop(mut r: Recipe, handle: i32, x: f64, y: f64, dx: f64, dy: f64) {
+    let start = bounds_of(r)
+    if handle == 9 {
+        start.x = x
+        start.y = y
+    }
+    let next = solve(start, r.iw, r.ih, r.angle, ratio_of(r, r.lock), handle, dx, dy)
+    if next.w >= 1.0 && next.h >= 1.0 { place(mut r, next) }
+}
+
+// Keep the absolute angle in the recipe. Whole quarter turns affect the
+// viewport and orientation, while the precision dial shows only the offset.
+priv fn quarter(r: Recipe) -> f64 { (r.angle / 90.0).round() }
+
+priv fn turned(r: Recipe) -> bool {
+    let n = quarter(r).abs()
+    n == 1.0 || n == 3.0
+}
+
+priv fn rotate(mut r: Recipe, direction: f64) {
+    let x = r.x + (r.w - r.iw) / 2.0
+    let y = r.y + (r.h - r.ih) / 2.0
+    let next = Box { x: (r.iw - r.h) / 2.0 - direction * y,
+                     y: (r.ih - r.w) / 2.0 + direction * x, w: r.h, h: r.w }
+    place(mut r, next)
+    r.angle = r.angle + 90.0 * direction
+    if r.angle > 180.0 { r.angle -= 360.0 }
+    if r.angle <= -180.0 { r.angle += 360.0 }
+    r.flip = 1 - r.flip
+}
+
+priv fn maximal(r: Recipe) -> bool {
+    let previous = solve(bounds_of(r), r.iw, r.ih, r.angle, r.w / r.h, -2, 0.0, 0.0)
+    (previous.w - r.w).abs() < 0.01 && (previous.h - r.h).abs() < 0.01 &&
+        (previous.x - r.x).abs() < 16.0 && (previous.y - r.y).abs() < 16.0
+}
+
+// Stop just short of the neighboring orientation so the dial never wraps.
+priv fn straighten(mut r: Recipe, degrees: f64) {
+    let auto = maximal(r)
+    let next = (degrees.min(44.9).max(-44.9) * 10.0).round() / 10.0
+    r.angle = quarter(r) * 90.0 + next
+    let fitted = solve(bounds_of(r), r.iw, r.ih, r.angle, r.w / r.h, if auto { -2 } else { -1 }, 0.0, 0.0)
+    place(mut r, fitted)
+}
+
+@export("iris_value")
+pub fn value(r: Recipe, action: i32) -> f64 {
+    match action {
+        30 => ((r.angle - quarter(r) * 90.0) * 10.0).round() / 10.0,
+        50 => r.exposure,
+        51 => r.contrast,
+        52 => r.highlights,
+        53 => r.shadows,
+        54 => r.warmth,
+        55 => r.saturation,
+        _ => 0.0,
+    }
+}
+
+@export("iris_change")
+pub fn change(mut r: Recipe, action: i32, a: f64, b: f64) {
+    if action == 32 || action == 33 {
+        rotate(mut r, if action == 32 { -1.0 } else { 1.0 })
+    } else if action == 12 || (action >= 20 && action < 26) {
+        if action == 12 {
+            if r.lock == 0 {
+                let new_box = solve(bounds_of(r), r.iw, r.ih, r.angle, r.h / r.w, -1, 0.0, 0.0)
+                place(mut r, new_box)
+                return
+            }
+            r.flip = 1 - r.flip
+        } else { r.lock = action - 20 }
+        if r.lock == 0 { return }
+        let handle: i32 = if maximal(r) { -2 } else { -1 }
+        let chosen = solve(bounds_of(r), r.iw, r.ih, r.angle, ratio_of(r, r.lock), handle, 0.0, 0.0)
+        place(mut r, chosen)
+    } else if action == 13 && a == 0.0 {
+        r.angle = 0.0
+        r.lock = 0
+        r.flip = 0
+        r.x = 0.0
+        r.y = 0.0
+        r.w = r.iw
+        r.h = r.ih
+    } else if action == 13 {
+        r.exposure = 0.0
+        r.contrast = 0.0
+        r.highlights = 0.0
+        r.shadows = 0.0
+        r.warmth = 0.0
+        r.saturation = 0.0
+    } else if action == 30 {
+        straighten(mut r, a)
+    } else if action == 31 && a * a + b * b > 64.0 {
+        // Accept either direction and vertical architectural lines, too.
+        let angle = b.atan2(a) * 57.29577951308232
+        let delta = angle - (angle / 90.0).round() * 90.0
+        straighten(mut r, value(r, 30) - delta)
+    } else {
+        let n = a.round().min(100.0).max(-100.0)
+        match action {
+            50 => r.exposure = (a * 100.0).round().min(200.0).max(-200.0) / 100.0,
+            51 => r.contrast = n,
+            52 => r.highlights = n,
+            53 => r.shadows = n,
+            54 => r.warmth = n,
+            55 => r.saturation = n,
+            _ => {},
+        }
+    }
+}
+
+// Align only the crop origin. Preserve the requested dimensions and aspect
+// when possible. The right and bottom JPEG blocks can be partial.
+@export("iris_snap")
+pub fn snap(mut r: Recipe, mx: f64, my: f64) {
+    if r.angle != 0.0 || mx < 1.0 || my < 1.0 { return }
+    let left = (r.x / mx).round() * mx
+    let top = (r.y / my).round() * my
+    r.w = r.w.round().max(1.0).min(r.iw)
+    r.h = r.h.round().max(1.0).min(r.ih)
+    r.x = left.min(((r.iw - r.w) / mx).floor() * mx).max(0.0)
+    r.y = top.min(((r.ih - r.h) / my).floor() * my).max(0.0)
+}
+
+test "level a horizon in either direction and restore full frame" {
+    let r = Recipe { iw: 6000.0, ih: 4000.0, x: 0.0, y: 0.0, w: 6000.0, h: 4000.0,
+        angle: 0.0, exposure: 0.0, contrast: 0.0, highlights: 0.0, shadows: 0.0, warmth: 0.0, saturation: 0.0,
+        lock: 0, flip: 0 }
+    change(mut r, 31, 100.0, 10.0)
+    assert r.angle == -5.7 && r.w < 6000.0
+    change(mut r, 30, 0.0, 0.0)
+    assert (r.w - 6000.0).abs() < 0.001
+    change(mut r, 31, -100.0, -10.0)
+    assert r.angle == -5.7
+    change(mut r, 13, 0.0, 0.0)
+    change(mut r, 22, 0.0, 0.0)
+    snap(mut r, 16.0, 8.0)
+    assert r.w == 4000.0 && r.x == 1008.0
+    change(mut r, 21, 0.0, 0.0)
+    assert r.w == 6000.0 && r.h == 4000.0
+    change(mut r, 33, 0.0, 0.0)
+    assert r.w == 4000.0 && r.h == 6000.0 && r.angle == 90.0
+    change(mut r, 30, 2.5, 0.0)
+    assert r.angle == 92.5 && value(r, 30) == 2.5
+    change(mut r, 32, 0.0, 0.0)
+    assert r.angle == 2.5 && r.w > r.h
+}
+
+// Convert input in Mac points into source pixels, angle or exposure. Control
+// sensitivity stays consistent across window sizes and Retina scale factors.
+@export("iris_gesture")
+pub fn gesture(mut r: Recipe, item: Item, p: Projection, handle: i32, x: f64, y: f64, dx: f64, dy: f64, fine: bool) {
+    if item.id == 80 {
+        if handle == 9 && dx * dx + dy * dy < 25.0 { return }
+        let next = r.clone()
+        drag_crop(mut next, handle, (x - p.x) / p.scale, (y - p.y) / p.scale, dx / p.scale, dy / p.scale)
+        if next.w.min(next.h) * p.scale >= 13.0 { r = move next }
+    } else if item.id == 30 {
+        let sensitivity = if fine { 0.15 } else { 1.0 }
+        let angle = value(r, 30) - dx * 25.0 / item.w * sensitivity
+        let n = if !fine && angle.abs() < 0.18 { 0.0 } else { angle }
+        straighten(mut r, n)
+    } else if item.id >= 50 && item.id <= 55 {
+        let reach = if item.id == 50 { 2.0 } else { 100.0 }
+        let per_point = reach / (item.w / 2.0 - 5.0)
+        let n = if fine { value(r, item.id) + dx * per_point * 0.15 }
+                else { (x + dx - item.x - item.w / 2.0) * per_point }
+        change(mut r, item.id, n, 0.0)
+    }
+}
+
+// A saved sidecar is input from disk. Validate it before any dimension reaches
+// the native drawing APIs or the encoder. Reject invalid data without clipping.
+@export("iris_valid")
+pub fn valid(r: Recipe) -> bool {
+    if !(r.iw >= 1.0 && r.ih >= 1.0 && r.iw <= 65535.0 && r.ih <= 65535.0 &&
+         r.w >= 1.0 && r.h >= 1.0 && r.w < 65536.0 && r.h < 65536.0 &&
+         r.angle.abs() <= 225.0 && r.exposure.abs() <= 2.0 && r.contrast.abs() <= 100.0 &&
+         r.highlights.abs() <= 100.0 && r.shadows.abs() <= 100.0 && r.warmth.abs() <= 100.0 &&
+         r.saturation.abs() <= 100.0) { return false }
+    let fitted = solve(bounds_of(r), r.iw, r.ih, r.angle, 0.0, -1, 0.0, 0.0)
+    (r.x - fitted.x).abs() < 0.001 && (r.y - fitted.y).abs() < 0.001 &&
+        (r.w - fitted.w).abs() < 0.001 && (r.h - fitted.h).abs() < 0.001
+}
+
+// Present the save plan before the user commits. The codec verifies the
+// lossless path again on the staged copy and reports the actual result.
+@export("iris_save_plan")
+pub fn save_plan(r: Recipe, mx: f64, my: f64) -> i32 {
+    let neutral = r.exposure == 0.0 && r.contrast == 0.0 && r.highlights == 0.0 &&
+        r.shadows == 0.0 && r.warmth == 0.0 && r.saturation == 0.0
+    if !neutral || r.angle != 0.0 { return 2 }
+    if r.x == 0.0 && r.y == 0.0 && r.w == r.iw && r.h == r.ih { return 0 }
+    if mx >= 1.0 && my >= 1.0 && (r.x / mx).round() * mx == r.x && (r.y / my).round() * my == r.y {
+        return 1
+    }
+    2
+}
+
+test "plan distinguishes a restore, an aligned crop and a new JPEG" {
+    let r = Recipe { iw: 300.0, ih: 200.0, x: 0.0, y: 0.0, w: 300.0, h: 200.0,
+        angle: 0.0, exposure: 0.0, contrast: 0.0, highlights: 0.0, shadows: 0.0, warmth: 0.0, saturation: 0.0,
+        lock: 0, flip: 0 }
+    assert valid(r) && save_plan(r, 16.0, 16.0) == 0
+    change(mut r, 22, 0.0, 0.0)
+    assert valid(r) && save_plan(r, 16.0, 16.0) == 2
+    snap(mut r, 16.0, 16.0)
+    assert valid(r) && save_plan(r, 16.0, 16.0) == 1
+    change(mut r, 54, -10.0, 0.0)
+    assert valid(r) && save_plan(r, 16.0, 16.0) == 2
+    r.w = 1e30
+    assert !valid(r)
+}

@@ -1,0 +1,78 @@
+namespace iris
+
+// A five-bin kernel softens narrow peaks. Clamp at each channel's endpoints
+// so black and white pixels retain their peaks at the edges of the graph.
+priv fn smoothed_bin(counts: [u64; 384], offset: u64, bin: u64) -> f64 {
+    let left = std.num.max(bin, 2) - 2
+    let near_left = std.num.max(bin, 1) - 1
+    let near_right = std.num.min(bin + 1, 127)
+    let right = std.num.min(bin + 2, 127)
+    (counts[offset + left].to_f64() + 4.0 * counts[offset + near_left].to_f64()
+        + 6.0 * counts[offset + bin].to_f64() + 4.0 * counts[offset + near_right].to_f64()
+        + counts[offset + right].to_f64()) / 16.0
+}
+
+/// Fill 128 bins each for red, green, and blue from interleaved RGBA8 pixels.
+// A bin can receive at most pixels.len() / 4 increments, so it cannot overflow.
+@overflow(wrap)
+@export("iris_histogram")
+pub fn histogram(pixels: [u8], mut bins: [f64]) {
+    if bins.len() < 384 { return }
+    let counts: [u64; 384] = [0; 384]
+    for pixel in 0..pixels.len() / 4 {
+        let rgba = std.bytes.load_u32_le(pixels, pixel * 4).to_u64()
+        if rgba >> 24 != 0 {
+            // Each bin groups two adjacent byte values.
+            let red = (rgba >> 1) & 127
+            counts[red] += 1
+            let green = (rgba >> 9) & 127
+            counts[128 + green] += 1
+            let blue = (rgba >> 17) & 127
+            counts[256 + blue] += 1
+        }
+    }
+    let peak: f64 = 0.0
+    for channel in 0..3 {
+        let offset = channel * 128
+        for bin in 0..128 {
+            let value = smoothed_bin(counts, offset, bin)
+            bins[offset + bin] = value
+            peak = std.num.max(peak, value)
+        }
+    }
+    if peak > 0.0 {
+        for i in 0..384 {
+            if bins[i] > 0.0 {
+                // Share a peak across channels so their relative heights stay
+                // comparable, with enough contrast to see sparse color values.
+                bins[i] = std.num.max(0.035, (bins[i] / peak).pow(0.42))
+            }
+        }
+    }
+}
+
+test "histogram smooths and normalizes visible pixels by RGB channel" {
+    let pixels: [u8; 17] = [
+        0, 128, 255, 255,
+        0, 128, 255, 255,
+        64, 128, 255, 128,
+        100, 40, 80, 0,
+        255,
+    ]
+    let bins: [f64; 384] = [0.0; 384]
+    histogram(pixels, mut bins)
+    assert bins[383] == 1.0
+    assert bins[0] > bins[1]
+    assert bins[32] > bins[31]
+    assert bins[31] > bins[30]
+    assert bins[30] > 0.0
+    assert bins[50] == 0.0
+    assert bins[128 + 20] == 0.0
+    assert bins[256 + 40] == 0.0
+    assert bins[128 + 64] > bins[128 + 63]
+    assert bins[383] > bins[382]
+    for value in bins { assert value >= 0.0 && value <= 1.0 }
+    let clear: [u8; 0] = []
+    histogram(clear, mut bins)
+    for value in bins { assert value == 0.0 }
+}

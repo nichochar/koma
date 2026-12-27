@@ -1,0 +1,149 @@
+# Koma
+
+Koma edits JPEGs directly in a shoot folder on an Apple Silicon Mac. Open
+a folder with ⌘O, drop a folder on the window, or use Finder's **Open With** on a single JPEG. Opening a JPEG also
+loads its neighbors. Koma lists the selected folder one level deep.
+
+## Pick an accent
+
+Open **View → Color Palette**. Move the pointer or use the arrow keys to
+preview **Tide** (sea glass), **Blue Hour** (sky blue), **Iris** (lavender),
+**Pollen** (pale gold) and **Ember** (coral). Press Return or click to
+remember a choice. Escape restores your previous selection. Pollen is the
+initial default. The palette changes controls and indicators. Photo
+pixels, histogram channels and exported files stay the same.
+
+## Edit a few favorites
+
+Use the arrow keys to browse. On an untouched image, drag anywhere inside
+the photo to draw a crop. Drag its edges or corners to resize it, or drag
+inside to move it. **Option-drag** starts a fresh crop. The area outside
+the frame stays visible. Use **Draw horizon** to trace something that
+should be horizontal or vertical. Drag the angle scale for a manual correction.
+Hold Shift for finer control. Double-click the scale or a color slider to reset it.
+
+| Shortcut | Action |
+| --- | --- |
+| ← / → | Browse without saving |
+| C / E | Crop or adjust light and color |
+| V | Switch between editing and Compare |
+| O | Toggle the framing outline in Compare |
+| G | Open the review grid in Compare, or cycle guides while editing |
+| H | Trace a horizon or vertical edge |
+| X | Swap width and height of the crop |
+| [ / ] | Straighten by 0.1° |
+| ⌘[ / ⌘] | Rotate a quarter turn |
+| Space | Hold to see the full camera original |
+| F | Toggle a clean view of the edited photo |
+| Double-click in Crop | Inspect the preview at 2.5× |
+| Esc | Cancel a gesture or leave detail view |
+| ⌘Z / ⇧⌘Z | Undo or redo on this photo |
+| ⌘S | Save under the same name |
+| ⇧⌘S | Review and save all pending edits in this folder |
+| Return | Save and advance, or skip an unchanged photo |
+| R | Confirm restoration of the camera original |
+| ⌘J | Reveal in Finder |
+| ? | Show shortcut help |
+
+Look below the photo for the output dimensions and save method. **Lossless
+eligible** means Koma can try a crop without re-encoding. **JPEG 98** means
+it will write a fresh JPEG. A message confirms which path succeeded.
+
+A dot in your accent color marks a draft. A white dot marks a saved edit. Drafts live in
+memory for the current folder. Save the edits you want before leaving the
+folder or quitting. Koma asks before discarding changes. Browsing, dragging
+and trying adjustments do not write to the shoot.
+
+## Edit with an agent
+
+Try “Give this shoot a Koma review. Crop each frame, pick your favorites
+and show me why in Compare.” On a Mac with the `koma-review` Codex skill,
+you can ask for the usual Koma pass. Agents can inspect, preview and stage
+up to six different edits per request without changing your selection.
+
+Press **V** to compare the camera original with the current draft or saved
+edit. Click the left photo to toggle its crop outline or the right one to
+see the result alone. The note beneath the photos explains the edit.
+Changing the photo by hand clears the old explanation. Undo brings it back.
+In Compare, press **G** to see the whole shoot, including unsaved crops.
+Choose **Picks** to narrow the grid to the starred frames. Click a photo
+or use the arrows and Return to open it in Compare.
+
+**Save All** includes your manual edits as well as agent drafts, even when
+you were browsing picks. Check the counts in the confirmation first.
+Koma skips pending restores. It saves one photo at a time, preserving the
+current selection. If a file has changed, Koma stops and keeps the rest
+as drafts. You can save a single photo with **⌘S** instead.
+
+Select a photo and ask a connected agent to try an edit. For example,
+“Level the horizon, keep the whole reflection, and leave it as a draft.”
+Drag the resulting crop yourself or press **⌘Z** to undo the agent's edit.
+**Agents → Drafts Only** is the default. It reserves saving and restoring for you.
+The [agent guide](Automation.md) covers the Mac connection, privacy,
+commands and examples.
+
+## What Save does
+
+For `DSCF0001.JPG`, Koma retains the exact camera bytes in
+`.originals/DSCF0001.JPG`. It stores edit settings in
+`.originals/.iris/DSCF0001.JPG/<rendered-sha256>.json` and replaces the
+visible JPEG atomically. Reopening a saved edit reloads those settings and
+renders from the untouched original. Recipes are keyed by the visible file's
+contents. When an edit has a review note, Koma keeps the explanation
+and pick flag in a matching `<rendered-sha256>.review.json` beside the
+recipe. They travel with the hidden archive and stay out of the JPEG.
+The app does not retain every intermediate rendered JPEG.
+
+An upright, unrotated crop with neutral color uses `/opt/homebrew/bin/jpegtran`
+when available and compatible with the file. Koma snaps the crop origin to
+JPEG block boundaries. This can move the frame a few pixels on release.
+Rotation, tone adjustments, unsupported metadata or a failed lossless pass
+use ImageIO at 0.98 JPEG quality. These files can change size. The app
+preserves capture metadata and RGB color profiles where possible. The
+archived original retains all embedded data. Filesystem tags and extended
+attributes do not travel with a replacement. The preview is downsampled to
+a maximum of 2560 pixels on its long edge. Save uses the full source.
+
+Work on the Mac's local APFS volume. Saves need directory locks, hard links
+and atomic file swaps. If an outside application changes a photo or the saved
+settings no longer match, Koma stops. Keep both versions and inspect them
+before retrying. For manual recovery, reveal hidden files with **⇧⌘.** in
+Finder and copy the original elsewhere before doing anything else.
+
+Keep the whole shoot together, including `.originals`. This local archive
+protects against editing mistakes. A separate device still needs its own
+copy. Keep the hidden folder with your backup.
+Exclude `**/.originals/**` in any recursive gallery indexer to avoid duplicates.
+
+## Build and verify
+
+Use macOS 15 or later on Apple Silicon with the Xcode command-line tools.
+From the repository root run
+
+```sh
+editor/build.sh
+open Koma.app
+```
+
+The first build downloads [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24)
+from Anomaly, verifies the pinned SHA-256, and extracts it in `.local/toolchain`.
+The build links a native static library and ad-hoc signs the local app. It
+does not install a global compiler. The built app runs without a compiler
+or network. Blood is pre-alpha, so keep the compiler and source version
+together when upgrading.
+
+Blood owns the crop solver, orientation, horizon and gesture math, adjustment
+values, frame projection, interface layout, hit testing and RGB histogram.
+The Swift host draws that layout in AppKit, runs ImageIO and Core Image,
+and coordinates filesystem operations using CryptoKit and Darwin. The
+generated C header in `.local/build` is the interface between the two.
+
+Run `editor/build.sh test` in a logged-in Mac session with graphics access.
+It builds the app and exercises native Blood tests, temporary archive and
+imaging fixtures, then an AppKit window with generated 7728 × 5152 JPEGs.
+It also tests the local socket and image output, then runs MCP and CLI
+requests against an isolated editor with a temporary shoot.
+The tests generate their own photos.
+
+Run `editor/bench.sh` to measure an optimized build. See the
+[benchmark report](Performance.md) for methodology and comparisons.
