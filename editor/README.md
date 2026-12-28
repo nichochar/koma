@@ -36,6 +36,7 @@ Hold Shift for finer control. Double-click the scale or a color slider to reset 
 | [ / ] | Straighten by 0.1° |
 | ⌘[ / ⌘] | Rotate a quarter turn |
 | Space | Hold for the original, with the same framing when Match crop is on |
+| I | Show the Fujifilm settings the photo was shot with |
 | F | Toggle a clean view of the edited photo |
 | Double-click in Crop | Inspect the preview at 2.5× |
 | Esc | Cancel a gesture or leave detail view |
@@ -91,6 +92,28 @@ Drag the resulting crop yourself or press **⌘Z** to undo the agent's edit.
 **Agents → Drafts Only** is the default. It reserves saving and restoring for you.
 The [agent guide](Automation.md) covers the Mac connection, privacy,
 commands and examples.
+
+## See which film look you used
+
+Fujifilm cameras record the film simulation, grain, white balance shift, tone
+and other look settings in each JPEG and RAF. Koma shows the look beside the
+camera details in Crop and Adjust, and at the lower left in Compare. Click it or
+press **I** for the full list.
+
+Koma compares those settings with eleven published recipes, listed with their
+sources in [film.blood](src/film.blood). An exact match gets the recipe's name.
+With one or two differences the name starts with **≈**, and the card shows
+your value next to the published one. Anything further away shows its film
+simulation. The camera doesn't record a recipe name, so this is always a
+comparison of settings.
+
+In Grid, open **All looks** to see just one look. It combines with **Picks**.
+The menu appears when the folder has Fujifilm settings to show. Saving
+an edit keeps them in the JPEG. Files that another app exported without the
+camera's MakerNote have no look to show. HEIF files aren't read yet.
+
+For a RAF, the look describes the camera's own JPEG settings. The system RAW
+preview doesn't apply them.
 
 ## Formats and companion files
 

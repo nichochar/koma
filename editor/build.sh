@@ -26,7 +26,7 @@ fi
 )
 link=(-import-objc-header "$out/iris.h" "$out/libiris.a")
 swift=(xcrun swiftc -swift-version 5 -target arm64-apple-macosx15.0 -module-cache-path "$root/.local/swift-cache" -parse-as-library)
-sources=(editor/{Models,Archive,Imaging,Session,SaveAll,ReviewGrid,Compare,Paint,Palette,KomaMark,Interactions,Window,AgentCommands,AgentImages,AgentSocket}.swift -import-objc-header "$out/iris.h" "$out/libiris.a")
+sources=(editor/{Models,Archive,Imaging,Film,FilmCard,Session,SaveAll,ReviewGrid,Compare,Paint,Palette,KomaMark,Interactions,Window,AgentCommands,AgentImages,AgentSocket}.swift -import-objc-header "$out/iris.h" "$out/libiris.a")
 bundle="${KOMA_APP_PATH:-${IRIS_APP_PATH:-$root/Koma.app}}"
 app="$bundle/Contents"
 mkdir -p "$app/MacOS" "$app/Resources"
@@ -58,7 +58,7 @@ if [[ "${1:-}" == test ]]; then
     done
     "${swift[@]}" editor/{Models,Archive,Imaging}.swift editor/tests/FormatTests.swift "${link[@]}" -o "$out/FormatTests"
     "$out/FormatTests"
-    "${swift[@]}" -O "${sources[@]}" editor/tests/{EditorTests,PaletteTests,CompareTests,ReviewTests}.swift -o "$out/EditorTests"
+    "${swift[@]}" -O "${sources[@]}" editor/tests/{EditorTests,PaletteTests,CompareTests,ReviewTests,FilmTests}.swift -o "$out/EditorTests"
     "$out/EditorTests"
     "${swift[@]}" editor/AgentSocket.swift editor/tests/SocketTests.swift -o "$out/SocketTests"
     "$out/SocketTests"

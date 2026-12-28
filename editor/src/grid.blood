@@ -4,19 +4,21 @@ namespace iris
 // both sides and align the filters with the first column of photos.
 @repr(C) @derive(Copy)
 pub struct GridBar {
-    filter: Box, hint: Box, divider: Box, photos: Box
+    filter: Box, film: Box, hint: Box, divider: Box, photos: Box
     segment_inset: f64
 }
 
 @export("iris_grid_bar")
-pub fn grid_bar(width: f64, height: f64) -> GridBar {
+pub fn grid_bar(width: f64, height: f64, looks: bool) -> GridBar {
     let inset = (CONTROL - SEGMENT) / 2.0
     let y = PAD
     let bar = CONTROL + 2.0 * y
     let filter = Box { x: INSET, y, w: 2.0 * (span(96.0, false) + inset), h: CONTROL }
-    let x = filter.x + filter.w + INSET
+    // Offer the film menu only for a shoot with known looks.
+    let film = Box { x: filter.x + filter.w + PAD, y, w: if looks { 224.0 } else { 0.0 }, h: CONTROL }
+    let x = if looks { film.x + film.w + INSET } else { filter.x + filter.w + INSET }
     GridBar {
-        filter, segment_inset: inset,
+        filter, film, segment_inset: inset,
         hint: Box { x, y, w: (width - x - INSET).max(0.0), h: CONTROL },
         divider: Box { x: 0.0, y: bar, w: width, h: 1.0 },
         photos: Box { x: 0.0, y: bar + 1.0, w: width, h: (height - bar - 1.0).max(0.0) },
@@ -105,10 +107,13 @@ pub fn grid_tile(tile: Item, pick: bool, dirty: bool) -> GridTile {
 }
 
 test "grid filters, captions and photo status marks keep their insets" {
-    let bar = grid_bar(940.0, 580.0)
+    let bar = grid_bar(940.0, 580.0, false)
     assert bar.filter.x == INSET && bar.hint.x + bar.hint.w == 940.0 - INSET
     assert bar.photos.y + bar.photos.h == 580.0
     assert bar.filter.h - 2.0 * bar.segment_inset == SEGMENT
+    let films = grid_bar(940.0, 580.0, true)
+    assert films.film.x > films.filter.x + films.filter.w && films.film.x + films.film.w < films.hint.x
+    assert films.hint.w > 250.0 && films.hint.x + films.hint.w == 940.0 - INSET && films.photos.y == bar.photos.y
     let label = content(bar.filter.w / 2.0 - bar.segment_inset, 96.0, false, 0.0)
     assert label.text == PAD && label.width == 96.0
     let grid = review_grid(bar.photos.w, bar.photos.h, 24)
@@ -132,7 +137,7 @@ test "grid skips gaps and unused cells in the final row" {
 }
 
 test "a small shoot fits without clipping and large grids preserve usable tile sizes" {
-    let bar = grid_bar(1256.0, 758.0)
+    let bar = grid_bar(1256.0, 758.0, false)
     let fit = review_grid(bar.photos.w, bar.photos.h, 12)
     let many = review_grid(bar.photos.w, bar.photos.h, 1200)
     assert fit.columns == 4 && fit.height == bar.photos.h && many.height > fit.height

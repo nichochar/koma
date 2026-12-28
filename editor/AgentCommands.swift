@@ -327,6 +327,21 @@ final class AgentCommands {
         ]
         fields.merge(formatFields(doc.record.url)) { _, value in value }
         if let note = doc.review { fields["review"] = reviewFields(note) }
+        if let film = doc.film { fields["film"] = filmFields(film) }
+        return fields
+    }
+
+    // What the camera recorded. differs lists only departures from the
+    // closest published recipe, with both values.
+    private func filmFields(_ film: FilmLook) -> Fields {
+        var fields: Fields = [
+            "look": film.title, "simulation": film.simulation,
+            "settings": Dictionary(uniqueKeysWithValues: film.settings.map { ($0.name, $0.value) }),
+        ]
+        if let recipe = film.recipe {
+            fields["recipe"] = recipe
+            fields["differs"] = film.changes.map { ["setting": $0.name, "photo": $0.value, "recipe": $0.recipe ?? ""] }
+        }
         return fields
     }
 
@@ -353,6 +368,7 @@ final class AgentCommands {
             "view": e.workspace.name, "compare": e.comparing, "compare_outline": e.compareOutline,
             "match_crop": e.matchCrop && e.canMatchCrop, "can_match_crop": e.canMatchCrop,
             "loading_picks": e.reviewGrid?.loadingPicks ?? false,
+            "loading_looks": e.loadingLooks, "film_filter": e.reviewGrid?.film ?? "all",
             "has_crop_outline": e.hasCompareOutline, "picks_only": e.reviewGrid?.picksOnly ?? false,
         ]
         if let position = e.reviewGrid?.selectedIndex {
@@ -399,6 +415,7 @@ final class AgentCommands {
             var row: Fields = ["index": i + 1, "filename": file.lastPathComponent, "unsaved": doc?.dirty == true]
             row.merge(formatFields(file)) { _, value in value }
             if let note = doc?.review { row["review"] = reviewFields(note) }
+            if let film = doc?.film ?? editor.looks[file] { row["look"] = film.title }
             return row
         }
     }
@@ -612,6 +629,7 @@ final class AgentCommands {
         let outline = try p.bool("compare_outline")
         let match = try p.bool("match_crop")
         let picks = try p.bool("picks_only")
+        let film = try p.text("film")
         let point = try p.coordinates("detail", count: 2)
         try p.finish()
         if name != nil && (panel != nil || compare != nil) {
@@ -622,6 +640,12 @@ final class AgentCommands {
         let target = requested ?? (compare == true ? .compare : legacy ?? (compare == false ? e.lastPanel : e.workspace))
         if target == .grid && focus == true { throw CommandError("Grid does not have a solo preview.") }
         if picks != nil && target != .grid { throw CommandError("Use picks_only with the grid view.") }
+        if let film {
+            guard target == .grid else { throw CommandError("Use film with the grid view.") }
+            guard film == "all" || e.looks.values.contains(where: { $0.title == film }) else {
+                throw CommandError("No photo has that look. Use a look from iris_list, or all.")
+            }
+        }
         if match == true && (target != .compare || !e.canMatchCrop) {
             throw CommandError("Match crop needs both a framing and a tonal edit in Compare.")
         }
@@ -637,6 +661,7 @@ final class AgentCommands {
         if let guidesName, let i = guides.firstIndex(of: guidesName) { e.grid = Int32(i) }
         if let outline { e.compareOutline = outline }
         if let match { e.matchCrop = match }
+        if let film { e.reviewGrid?.setFilm(film == "all" ? nil : film) }
         if let picks { e.reviewGrid?.setPicksOnly(picks) }
         if let focus { e.focus = focus }
         if let point, let r = e.draft?.revision {

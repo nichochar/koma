@@ -172,6 +172,8 @@ pub fn layout(s: Screen, mut out: [Item]) -> i32 {
         let panel = if s.focus != 0 { w } else { split }
         let end = if s.focus != 0 { h } else { bottom }
         place_item(mut out, mut count, 80, 4, 0.0, top, panel, end - top - 38.0, 0.0)
+        // The film look leads the capture details and opens its settings.
+        place_item(mut out, mut count, 35, 1, INSET - PAD, end - 35.0, panel - 40.0 - 293.0 + PAD, CONTROL, 0.0)
         place_item(mut out, mut count, 0, 12, 20.0, end - 38.0, panel - 40.0, 38.0, 0.0)
         if s.focus == 0 {
             inspector(s, mut out, mut count, panel, top, bottom)

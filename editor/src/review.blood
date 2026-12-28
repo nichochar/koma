@@ -50,6 +50,7 @@ priv fn review_layout(s: Screen, mut out: [Item], mut n: u64) {
     place_item(mut out, mut n, 0, 0, 0.0, footer, w, 30.0, 1.0)
     place_item(mut out, mut n, 0, 3, 0.0, footer, w, 1.0, 0.0)
     place_item(mut out, mut n, 0, 18, 0.0, footer, w, 30.0, 0.0)
+    place_item(mut out, mut n, 35, 1, INSET - PAD, footer + 1.0, 190.0, SEGMENT, 1.0)
 }
 
 @repr(C) @derive(Copy)

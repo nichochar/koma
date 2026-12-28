@@ -7,6 +7,7 @@ extension Editor {
             guard !files.isEmpty else { return }
             focus = false
             cancelGesture()
+            filmCard?.close()
             setHover(0)
             let top = iris_header_height()
             let gallery = ReviewGrid(editor: self, size: CGSize(width: bounds.width, height: bounds.height - top))
@@ -35,6 +36,7 @@ extension Editor {
         guard !saving, drag == nil, !files.isEmpty else { return }
         if destination == .grid { setGrid(true); return }
         if workspace == destination && !focus && zoom == nil { return }
+        filmCard?.close()
         setGrid(false)
         canvasView = destination
         if destination != .compare { lastPanel = destination }
@@ -63,6 +65,7 @@ extension Editor {
             allowed = !doc.revision.matches(doc.revision.changed(13, Double(mode)))
         case 16, 19: allowed = hasCompareOutline && !(canMatchCrop && matchCrop)
         case 34: allowed = canMatchCrop
+        case 35: allowed = draft?.film != nil
         case 14: allowed = draft?.record.edit != nil
         case 17: allowed = draft?.dirty == true || drafts.values.contains(where: \.dirty)
         default: allowed = true
@@ -78,7 +81,7 @@ extension Editor {
         7: "Previous photo   ←", 8: "Next photo   →", 10: "Crop and straighten   C", 11: "Light and color   E",
         12: "Swap aspect orientation   X", 13: "Reset this panel", 14: "Restore original   R",
         15: "Compare before and after   V", 16: "Toggle the crop outline   O", 17: "Save all edits…",
-        18: "Review photos and picks   G", 34: "Use the same framing to compare light and color   M",
+        18: "Review photos and picks   G", 35: "Film settings from the camera   I", 34: "Use the same framing to compare light and color   M",
         30: "Drag the scale or scroll to straighten. Shift for precision. Double-click to level.",
         31: "Draw a line along a horizon or a vertical edge   H", 40: "Rule of thirds", 41: "Golden ratio",
         32: "Rotate left   ⌘[", 33: "Rotate right   ⌘]", 42: "Fine grid", 43: "Hide guides",
@@ -295,6 +298,7 @@ extension Editor {
         case 12, 13, 20...25, 32, 33: change(id, Double(mode))
         case 14: save(advance: false, restore: true)
         case 34: matchCrop.toggle()
+        case 35: toggleFilmCard()
         case 16: compareOutline.toggle()
         case 17: saveAllDrafts()
         case 31:
@@ -311,6 +315,10 @@ extension Editor {
     func key(_ e: NSEvent) {
         if e.keyCode != 53 && (saving || drag != nil || e.modifierFlags.contains(.command)) { return }
         setPressed(0)
+        if e.keyCode == 53, let filmCard, filmCard.isShown {
+            filmCard.close()
+            return
+        }
         let bytes = e.charactersIgnoringModifiers?.utf8
         var ascii = bytes?.count == 1 ? Int32(bytes?.first ?? 0) : 0
         if ascii == 71 || ascii == 103 { ascii = e.modifierFlags.contains(.shift) ? 71 : 103 }
@@ -376,6 +384,7 @@ extension Editor {
             ⌘[ / ⌘]   Rotate left / right
             G             Toggle the photo grid     ⇧G  Cycle guides
             M             Match crop in Compare to check light and color
+            I               Film settings from the camera
             H             Trace a horizon or vertical edge
             [  ]            Straighten by 0.1°
             Space     Hold for original

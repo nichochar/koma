@@ -127,6 +127,15 @@ step. Angles are absolute clockwise degrees within the current quarter
 turn. Exposure is absolute EV from −2 to +2. Contrast, highlights, shadows,
 warmth and saturation range from −100 to 100. Unspecified tones stay intact.
 
+For Fujifilm JPEG and RAF files, `iris_state` and `iris_batch` include a
+`film` object with the `look`, film `simulation` and camera `settings`. When a
+published recipe is within two settings, `recipe` names it and `differs` lists
+each departure with both values. `iris_list` gives the `look` for each photo.
+While `loading_looks` is true, some may be missing. Pass one of those names as
+`film` to `iris_view` with the grid view to show only that look, or `all` to
+clear it. Check `film_filter` in the reply. A look starting with `≈` is a near
+match. These settings describe the capture and can't be edited.
+
 ## Review a shoot in batches
 
 Use `iris_contact_sheet` for an overview and `iris_batch` for specific

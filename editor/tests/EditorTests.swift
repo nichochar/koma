@@ -216,6 +216,7 @@ struct EditorTests {
         try checkMixedFormats(in: tmp.appendingPathComponent("MixedFormats"))
         try checkReplacedPreview(in: tmp.appendingPathComponent("ReplacedPreview"))
         try ReviewTests.run(in: tmp.appendingPathComponent("Review"))
+        try FilmTests.run(in: tmp.appendingPathComponent("Film"))
         let source = root.appendingPathComponent("DSCF0001.JPG")
         let example = ProcessInfo.processInfo.environment["IRIS_TEST_WALLPAPERS"] != nil
         if example {
