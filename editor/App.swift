@@ -1,8 +1,14 @@
 import AppKit
+#if KOMA_RELEASE
+import Sparkle
+#endif
 
 @main
 @MainActor
 final class Koma: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+    #if KOMA_RELEASE
+    private let updates = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+    #endif
     var window: NSWindow!
     var editor: Editor!
     var requested: URL?
@@ -39,6 +45,9 @@ final class Koma: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window.setFrameAutosaveName("KomaWindow")
         commands = AgentCommands(editor)
         buildMenus()
+        #if KOMA_RELEASE
+        updates.startUpdater()
+        #endif
         connect(UserDefaults.standard.string(forKey: "agentAccess") ?? "drafts")
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -110,6 +119,12 @@ final class Koma: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        #if KOMA_RELEASE
+        if item.action == #selector(toggleUpdateChecks(_:)) {
+            item.state = updates.updater.automaticallyChecksForUpdates ? .on : .off
+            return true
+        }
+        #endif
         guard item.action == #selector(performCommand(_:)), let editor else { return true }
         let id = Int32(item.tag)
         if id == 90 { return true }
@@ -135,6 +150,12 @@ final class Koma: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    #if KOMA_RELEASE
+    @objc private func toggleUpdateChecks(_ sender: NSMenuItem) {
+        updates.updater.automaticallyChecksForUpdates.toggle()
+    }
+    #endif
+
     func buildMenus() {
         let bar = NSMenu()
         func menu(_ name: String) -> NSMenu {
@@ -153,6 +174,12 @@ final class Koma: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         app.addItem(
             withTitle: "About Koma", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: "")
+        #if KOMA_RELEASE
+        app.addItem(withTitle: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
+                    keyEquivalent: "").target = updates
+        app.addItem(withTitle: "Automatically Check for Updates", action: #selector(toggleUpdateChecks(_:)),
+                    keyEquivalent: "").target = self
+        #endif
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Koma", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Koma", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

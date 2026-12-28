@@ -36,16 +36,40 @@ if [[ ! -f "$out/Koma.icns" || editor/Icon.swift -nt "$out/Koma.icns" || editor/
 fi
 cp "$out/Koma.icns" "$app/Resources"
 cp editor/Info.plist "$app"
+app_sources=("${sources[@]}")
+if [[ "${KOMA_RELEASE:-0}" == 1 ]]; then
+    sparkle="$(editor/sparkle.sh)"
+    mkdir -p "$app/Frameworks"
+    ditto --norsrc --noextattr --noqtn "$sparkle/Sparkle.framework" "$app/Frameworks/Sparkle.framework"
+    cp "$sparkle/LICENSE" "$app/Resources/Sparkle-LICENSE.txt"
+    # Only packaged builds participate in the public update channel.
+    app_sources+=(-D KOMA_RELEASE -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+    plist="$app/Info.plist"
+    plutil -insert SUFeedURL -string 'https://github.com/nichochar/koma/releases/latest/download/appcast.xml' "$plist"
+    plutil -insert SUPublicEDKey -string '1aDEQv/5ea58celOZlyfmHL1wMHj5zZmn0UnnttUy0M=' "$plist"
+    plutil -insert SURequireSignedFeed -bool true "$plist"
+    plutil -insert SURequireFeedBundleIdentifier -bool true "$plist"
+    plutil -insert SUVerifyUpdateBeforeExtraction -bool true "$plist"
+    plutil -insert SUEnableAutomaticChecks -bool true "$plist"
+    plutil -insert SUAllowsAutomaticUpdates -bool false "$plist"
+    if [[ -n "${KOMA_VERSION:-}" ]]; then
+        plutil -replace CFBundleShortVersionString -string "$KOMA_VERSION" "$plist"
+        plutil -replace CFBundleVersion -string "${KOMA_BUILD:?Missing release build number}" "$plist"
+    fi
+fi
 cp "$out/koma-mcp" "$app/MacOS/koma-mcp"
 codesign --force --sign - "$app/MacOS/koma-mcp"
 rm -f "$app/Resources/iris.py"
 cp editor/Resources/InterVariable.ttf "$out/"
 cp editor/Resources/{InterVariable.ttf,Inter-LICENSE.txt} "$app/Resources/"
-cp bridge/tools.json LICENSE THIRD-PARTY-NOTICES.md "$app/Resources/"
+cp LICENSE THIRD-PARTY-NOTICES.md "$app/Resources/"
+version="$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+sed "1s/^{/{\"version\":\"$version\",/" bridge/tools.json > "$app/Resources/tools.json"
 # Ship the toolchain's notices alongside its linked runtime.
 mkdir -p "$app/Resources/Blood"
 cp "$tools"/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} "$app/Resources/Blood/"
-"${swift[@]}" -O -whole-module-optimization "${sources[@]}" editor/App.swift -o "$out/Koma"
+"${swift[@]}" -O -whole-module-optimization "${app_sources[@]}" editor/App.swift -o "$out/Koma"
 cp "$out/Koma" "$app/MacOS/Koma.new"
 mv "$app/MacOS/Koma.new" "$app/MacOS/Koma"
 codesign --force --sign - "$bundle"

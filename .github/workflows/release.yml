@@ -1,0 +1,60 @@
+name: Release Koma
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'editor/**'
+      - '!editor/**/*.md'
+      - '!editor/tests/**'
+      - '!editor/bench.sh'
+      - 'bridge/**'
+      - 'skills/koma-review/**'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+# Publish one build at a time so two merges cannot claim the same version.
+concurrency:
+  group: koma-production
+  cancel-in-progress: false
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.repository == 'nichochar/koma' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select version
+        id: version
+        run: |
+          if git tag --points-at HEAD | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Already released this commit."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            editor/release-version.sh | tee -a "$GITHUB_ENV"
+          fi
+      - name: Test and package on Apple silicon
+        if: steps.version.outputs.skip != 'true'
+        run: editor/package.sh
+      - name: Sign Sparkle update and feed
+        if: steps.version.outputs.skip != 'true'
+        env:
+          KOMA_SPARKLE_KEY: ${{ secrets.KOMA_SPARKLE_KEY }}
+        run: |
+          test -n "$KOMA_SPARKLE_KEY"
+          editor/feed.sh
+      - name: Publish tested release
+        if: steps.version.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd .local/dist
+          shasum -a 256 -c SHA256SUMS
+          gh release create "v$KOMA_VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Koma $KOMA_VERSION" --generate-notes --latest \
+            Koma-macOS-arm64.zip koma-review.zip SHA256SUMS appcast.xml

@@ -4,6 +4,7 @@ priv struct Server {
     socket: str,
     app: str,
     instructions: str,
+    app_version: str,
     tools: std.json.Value,
 }
 
@@ -17,6 +18,7 @@ priv fn load() -> Server needs { std.sys.Process, std.sys.Fs, std.sys.Env } fail
         socket: if override.is_empty() { "/private/tmp/koma-$uid/editor.sock" } else { override.clone() },
         app: if override.is_empty() { std.path.parent(contents)? } else { "" },
         instructions: key(config, "instructions"),
+        app_version: key(config, "version"),
         tools: config.get("tools")?,
     }
 }
@@ -118,7 +120,7 @@ priv fn reply(server: Server, raw: str) -> str
         "ping" => success(id, "{}"),
         "initialize" => {
             let protocol = version(key(params, "protocolVersion"))
-            success(id, "{\"protocolVersion\":\"$protocol\",\"serverInfo\":{\"name\":\"iris\",\"title\":\"Koma\",\"version\":\"1.5.0\"},\"capabilities\":{\"tools\":{\"listChanged\":false}},\"instructions\":${quoted(server.instructions)}}")
+            success(id, "{\"protocolVersion\":\"$protocol\",\"serverInfo\":{\"name\":\"iris\",\"title\":\"Koma\",\"version\":${quoted(server.app_version)}},\"capabilities\":{\"tools\":{\"listChanged\":false}},\"instructions\":${quoted(server.instructions)}}")
         },
         "tools/list" => success(id, "{\"tools\":${server.tools.encode()}}"),
         "tools/call" => {

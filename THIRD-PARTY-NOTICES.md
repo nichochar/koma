@@ -27,3 +27,7 @@ SOFTWARE.
 ## Inter
 
 The editor and website include [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) by The Inter Project Authors. It is distributed under the SIL Open Font License 1.1. See Inter-LICENSE.txt in the app resources or editor/Resources in this repository.
+
+## Sparkle
+
+Release builds include [Sparkle 2.11.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.1) for signed updates. The framework's license and acknowledgments are included in `Contents/Resources/Sparkle-LICENSE.txt`.
