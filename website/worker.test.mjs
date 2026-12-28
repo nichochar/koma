@@ -8,6 +8,8 @@ const skill = 'koma-review.zip'
 const files = [app, skill, 'SHA256SUMS']
 const sha = data => createHash('sha256').update(Buffer.from(data)).digest('hex')
 
+const sums = [app, skill].map(name => sha(name) + '  ' + name + '\n').join('')
+
 function fixture(t) {
   const objects = new Map()
   const bucket = {
@@ -30,11 +32,11 @@ function fixture(t) {
   t.mock.method(globalThis, 'fetch', async url => {
     state.requests++
     if (state.offline) return new Response(null, { status: 503 })
-    if (url === 'https://api.github.com/repos/nichochar/koma/releases/latest') {
-      const assets = files.map(name => ({ name, size: name.length, state: 'uploaded', digest: 'sha256:' + sha(name) }))
-      return Response.json({ tag_name: state.tag, assets })
+    if (url === 'https://github.com/nichochar/koma/releases/latest/download/SHA256SUMS') {
+      return Response.redirect('https://github.com/nichochar/koma/releases/download/' + state.tag + '/SHA256SUMS', 302)
     }
     const file = url.split('/').at(-1)
+    if (file === 'SHA256SUMS') return new Response(state.manifest ?? sums)
     return new Response(state.corrupt === file ? 'x'.repeat(file.length) : file)
   })
   const get = (path, method = 'GET') => worker.fetch(
@@ -49,8 +51,8 @@ test('latest mirrors a complete release once and serves stable and versioned URL
   assert.equal(head.headers.get('X-Koma-Version'), state.tag)
   assert.equal(head.headers.get('Content-Length'), String(app.length))
   for (const file of files) {
-    assert.equal(await (await get('latest/' + file)).text(), file)
-    assert.equal(await (await get(state.tag + '/' + file)).text(), file)
+    assert.equal(await (await get('latest/' + file)).text(), file === 'SHA256SUMS' ? sums : file)
+    assert.equal(await (await get(state.tag + '/' + file)).text(), file === 'SHA256SUMS' ? sums : file)
   }
   assert.equal(state.requests, 4)
 })
@@ -67,7 +69,7 @@ test('a failed hash check keeps the previous release and the next attempt resume
   assert.equal(await (await get('v1.5.0/' + app)).text(), 'previous')
 })
 
-test('cold start during a GitHub API outage falls back to the release download', async t => {
+test('cold start during a GitHub lookup failure falls back to the release download', async t => {
   const { get, state } = fixture(t)
   state.offline = true
   const res = await get('latest/' + skill)
@@ -82,4 +84,12 @@ test('rejects unsupported paths, private objects and write requests', async t =>
     assert.equal((await get(path)).status, 404)
   assert.equal((await get('latest/' + app, 'POST')).status, 405)
   assert.equal(state.requests, 0)
+})
+
+test('an incomplete checksum list cannot publish a release', async t => {
+  const { get, state } = fixture(t)
+  state.manifest = sha(app) + '  ' + app + '\n'
+  assert.equal((await get('latest/' + app)).status, 302)
+  assert.equal((await get(state.tag + '/' + app)).status, 404)
+  assert.equal(state.requests, 2)
 })

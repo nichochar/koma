@@ -19,7 +19,7 @@ The preview uses local R2 storage. Keep the build output separate from the repos
 
 [Release Koma](../.github/workflows/release.yml) publishes the app, review skill, checksums and signed Sparkle feed to GitHub. The app reads the feed directly from GitHub.
 
-Links on the site use `/download/latest/`. The first request after a ten-minute cache expires checks for a new stable GitHub release. The Worker copies the two ZIPs and `SHA256SUMS` to versioned keys in R2, checking each against GitHub's SHA-256 digest. It switches the latest links only after all three files are available. During a failed sync it serves the previous release or redirects to GitHub on a cold start. Existing versioned links stay valid.
+Links on the site use `/download/latest/`. The first request after a ten-minute cache expires checks for a new stable GitHub release. The Worker reads `SHA256SUMS` for that tag and copies it and the two ZIPs to versioned keys in R2. R2 checks both ZIPs against the published SHA-256 digests. It switches the latest links only after all three files are available. During a failed sync it serves the previous release or redirects to GitHub on a cold start. Existing versioned links stay valid.
 
 ## Deploy site changes
 

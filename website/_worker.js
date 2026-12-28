@@ -5,45 +5,66 @@ const version = /^v\d+\.\d+\.\d+$/
 const github = 'https://github.com/nichochar/koma/releases'
 const pointer = 'published/latest.json'
 
-// On the first download after a release, mirror the three public assets.
-// GitHub supplies their SHA-256 digests. Advance the pointer only after all
-// three are present. No Cloudflare credentials go into GitHub Actions.
+// Follow the same stable link as a browser, avoiding the unauthenticated
+// GitHub API quota shared by many Workers. Pin all requests to one tag.
+async function releaseTag() {
+  const res = await fetch(github + '/latest/download/SHA256SUMS', { method: 'HEAD', redirect: 'manual' })
+  const url = res.headers.get('Location')
+  const tag = url?.split('/').at(-2)
+  if (res.status !== 302 || !version.test(tag) || legacy.has(tag)
+      || url !== github + '/download/' + tag + '/SHA256SUMS')
+    throw new Error('Unexpected release redirect (' + res.status + ')')
+  return tag
+}
+
+async function download(path, limit) {
+  const response = await fetch(github + '/download/' + path, { redirect: 'follow' })
+  if (!response.ok || Number(response.headers.get('Content-Length')) > limit)
+    throw new Error('Invalid release asset (' + response.status + ')')
+  const data = await response.arrayBuffer()
+  if (!data.byteLength || data.byteLength > limit) throw new Error('Invalid release size')
+  return data
+}
+
+async function mirror(bucket, tag) {
+  const manifest = await download(tag + '/SHA256SUMS', 4096)
+  const digests = new Map()
+  for (const line of new TextDecoder().decode(manifest).trim().split('\n')) {
+    const match = /^([a-f0-9]{64})  (Koma-macOS-arm64\.zip|koma-review\.zip)$/.exec(line)
+    if (!match || digests.has(match[2])) throw new Error('Invalid checksum list')
+    digests.set(match[2], match[1])
+  }
+  if (digests.size !== 2) throw new Error('Incomplete checksum list')
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', manifest))
+  digests.set('SHA256SUMS', Array.from(hash, b => b.toString(16).padStart(2, '0')).join(''))
+
+  for (const file of files) {
+    const path = tag + '/' + file
+    const digest = digests.get(file)
+    const matches = obj => obj?.customMetadata?.published === 'true' && obj.customMetadata.digest === digest
+    const stored = await bucket.head(path)
+    if (stored) {
+      if (matches(stored)) continue
+      throw new Error('Refusing to replace ' + path)
+    }
+    const data = file === 'SHA256SUMS' ? manifest : await download(path, 32 * 1024 * 1024)
+    // R2 checks the hash before committing the object.
+    const result = await bucket.put(path, data, {
+      sha256: digest, onlyIf: { etagDoesNotMatch: '*' },
+      customMetadata: { digest, published: 'true' }
+    })
+    if (!result && !matches(await bucket.head(path))) throw new Error('Concurrent release conflict')
+  }
+}
+
+// Advance the pointer only after both ZIPs and their checksums are present.
 async function latest(bucket) {
   const cached = await bucket.get(pointer)
   const prior = cached && await cached.json()
   if (prior && Date.now() - prior.checked < 600000) return prior.tag
   try {
-    const res = await fetch('https://api.github.com/repos/nichochar/koma/releases/latest', {
-      headers: { 'User-Agent': 'Koma-downloads', Accept: 'application/vnd.github+json' }
-    })
-    if (!res.ok) throw new Error('Release lookup failed')
-    const { tag_name: tag, assets, draft, prerelease } = await res.json()
-    if (!version.test(tag) || legacy.has(tag) || draft || prerelease) throw new Error('No stable release')
-    if (tag !== prior?.tag) {
-      for (const file of files) {
-        const path = tag + '/' + file
-        const asset = assets.find(a => a.name === file)
-        if (asset?.state !== 'uploaded' || !/^sha256:[a-f0-9]{64}$/.test(asset.digest)
-            || !(asset.size > 0 && asset.size <= 32 * 1024 * 1024)) throw new Error('Invalid asset')
-        const stored = await bucket.head(path)
-        if (stored) {
-          if (stored.customMetadata?.published === 'true' && stored.customMetadata.digest === asset.digest) continue
-          throw new Error('Refusing to replace ' + path)
-        }
-        const download = await fetch(github + '/download/' + path, { redirect: 'follow' })
-        if (!download.ok) throw new Error('Download failed')
-        const data = await download.arrayBuffer()
-        if (data.byteLength !== asset.size) throw new Error('Unexpected size')
-        // R2 checks the hash before committing the object.
-        const result = await bucket.put(path, data, {
-          sha256: asset.digest.slice(7), onlyIf: { etagDoesNotMatch: '*' },
-          customMetadata: { digest: asset.digest, published: 'true' },
-          httpMetadata: { contentType: asset.content_type || 'application/octet-stream' }
-        })
-        if (!result && (await bucket.head(path))?.customMetadata?.digest !== asset.digest)
-          throw new Error('Concurrent release conflict')
-      }
-    }
+    const tag = await releaseTag()
+    if (tag !== prior?.tag) await mirror(bucket, tag)
     const saved = await bucket.put(pointer, JSON.stringify({ tag, checked: Date.now() }), {
       onlyIf: cached ? { etagMatches: cached.etag } : { etagDoesNotMatch: '*' }
     })
