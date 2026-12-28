@@ -3,7 +3,7 @@
 <p align="center"><strong>An agent-first photo editor for Mac.</strong><br>Give your agent the first pass. See every crop, read why it works, and finish it by hand.</p>
 
 <p align="center">
-  <a href="https://getkoma.pages.dev/download/v1.5.0/Koma-macOS-arm64.zip"><strong>Download Koma for Mac</strong></a> ·
+  <a href="https://getkoma.pages.dev/download/latest/Koma-macOS-arm64.zip"><strong>Download Koma for Mac</strong></a> ·
   <a href="https://getkoma.pages.dev/">Try the demo</a> ·
   <a href="#connect-your-agent">Connect an agent</a> ·
   <a href="skills/koma-review/SKILL.md">Review skill</a> ·
@@ -21,10 +21,12 @@ I built Koma for the gap between getting JPEGs off my camera and syncing them. I
 
 ## Get started
 
-1. **[Download the Mac ZIP](https://getkoma.pages.dev/download/v1.5.0/Koma-macOS-arm64.zip)**, unzip it and drag **Koma.app** to **Applications**.
-2. Open Koma. The public build is ad-hoc signed and **hasn't been notarized by Apple**. If macOS blocks it, first verify the download against the [release checksums](https://github.com/nichochar/koma/releases/download/v1.5.0/SHA256SUMS). If you trust it, follow [Apple's Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. You can also [build locally](#build-from-source).
+1. **[Download the Mac ZIP](https://getkoma.pages.dev/download/latest/Koma-macOS-arm64.zip)**, unzip it and drag **Koma.app** to **Applications**.
+2. Open Koma. The public build is ad-hoc signed and **hasn't been notarized by Apple**. If macOS blocks it, first verify the download against the [release checksums](https://github.com/nichochar/koma/releases/latest/download/SHA256SUMS). If you trust it, follow [Apple's Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. You can also [build locally](#build-from-source).
 3. Press **⌘O** and choose a folder of photos. Opening a single photo also makes its neighbors in that folder available. Start with a copy of a small shoot.
 4. **[Connect an agent](#connect-your-agent)** or press **C** and drag a crop yourself. Koma works offline for manual editing.
+
+Starting with version 1.6, Koma checks GitHub for signed updates and asks before installing. Use **Koma → Check for Updates…** to check now or **Koma → Automatically Check for Updates** to turn off automatic checks. If you have 1.5 or earlier, download the current app once.
 
 ![Open a folder, ask your agent, compare drafts, save the edits.](docs/assets/workflow.svg)
 
@@ -40,7 +42,7 @@ codex mcp add koma -- /Applications/Koma.app/Contents/MacOS/koma-mcp mcp
 
 **For other MCP clients**, use **Agents → Connect an Agent… → Copy MCP command**. Choose a client that can show the model image results. The [agent guide](editor/Automation.md#connect-a-client) includes configuration, CLI examples and the full `iris_` tool reference.
 
-**Add the optional [Koma Review skill](skills/koma-review/SKILL.md)** to teach Codex how to frame a sequence, check each result and leave useful notes. [Download the skill ZIP](https://getkoma.pages.dev/download/v1.5.0/koma-review.zip) and put the unzipped `koma-review` folder in `~/.agents/skills/`. Or run this from the source checkout for a first install.
+**Add the optional [Koma Review skill](skills/koma-review/SKILL.md)** to teach Codex how to frame a sequence, check each result and leave useful notes. [Download the skill ZIP](https://getkoma.pages.dev/download/latest/koma-review.zip) and put the unzipped `koma-review` folder in `~/.agents/skills/`. Or run this from the source checkout for a first install.
 
 ```sh
 mkdir -p ~/.agents/skills
