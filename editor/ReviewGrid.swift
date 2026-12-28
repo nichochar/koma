@@ -217,7 +217,7 @@ final class ReviewGrid: NSView {
             addSubview(films)
             positionViews()
         }
-        if tiles.film != nil { tiles.rebuild(picksOnly: picksOnly, preserving: selectedIndex) }
+        if tiles.film != nil { tiles.updateMembership(picksOnly: picksOnly) }
         updateCounts()
         tiles.needsDisplay = true
         needsDisplay = true
@@ -227,6 +227,7 @@ final class ReviewGrid: NSView {
     /// that would leave the view empty.
     @discardableResult
     func setFilm(_ title: String?) -> Bool {
+        refreshLooks()
         guard !stopped, title == nil || tiles.looks.contains(where: { $0.title == title }) else { return false }
         tiles.film = title
         if tiles.shownPicks.isEmpty { picksOnly = false }
@@ -364,7 +365,7 @@ final class ReviewTiles: NSView {
     }
 
     func rebuild(picksOnly: Bool, preserving index: Int?) {
-        if film != nil { order = files.indices.filter { matchesFilm($0) && (!picksOnly || picks.contains($0)) } }
+        if film != nil { order = filmOrder(picksOnly: picksOnly) }
         else if picksOnly { order = picks.sorted() }
         else if order.count != files.count { order = Array(files.indices) }
         cursor = index.flatMap(position) ?? 0
@@ -372,13 +373,36 @@ final class ReviewTiles: NSView {
     }
 
     func matchesFilm(_ index: Int) -> Bool {
-        film == nil || editor?.looks[files[index]]?.title == film
+        film == nil || editor?.look(files[index])?.title == film
     }
+
+    private func filmOrder(picksOnly: Bool) -> [Int] {
+        files.indices.filter { matchesFilm($0) && (!picksOnly || picks.contains($0)) }
+    }
+
+    // Background results must not move the photos under the reader. Pin the
+    // first visible tile, and leave the cursor wherever it is.
+    func updateMembership(picksOnly: Bool) {
+        let next = filmOrder(picksOnly: picksOnly)
+        guard next != order else { return }
+        let top = visibleRect.minY
+        let n = Int(iris_review_row(&layoutGrid, top, false))
+        let anchor = order.indices.contains(n) ? (index: order[n], offset: rect(n).minY - top) : nil
+        let selected = selectedIndex
+        order = next
+        cursor = selected.flatMap(position) ?? max(0, min(cursor, order.count - 1))
+        reflow(revealCursor: false)
+        if let anchor, let moved = tileRect(for: anchor.index) {
+            scroll(CGPoint(x: 0, y: moved.minY - anchor.offset))
+        }
+    }
+
+    func tileRect(for index: Int) -> CGRect? { position(of: index).map(rect) }
 
     // Most used first, then by name so equal counts never trade places.
     func refreshLooks() {
         guard let editor else { return }
-        let counts = Dictionary(editor.looks.values.map { ($0.title, 1) }, uniquingKeysWith: +)
+        let counts = Dictionary(files.compactMap { editor.look($0) }.map { ($0.title, 1) }, uniquingKeysWith: +)
         looks = counts.map { (title: $0.key, count: $0.value) }
             .sorted { $0.count == $1.count ? $0.title < $1.title : $0.count > $1.count }
     }
@@ -394,10 +418,10 @@ final class ReviewTiles: NSView {
         reflow()
     }
 
-    private func reflow() {
+    private func reflow(revealCursor: Bool = true) {
         layoutGrid = iris_review_grid(viewport.width, viewport.height, Int32(order.count))
         setFrameSize(CGSize(width: viewport.width, height: layoutGrid.height))
-        if !order.isEmpty { scrollToVisible(rect(cursor).insetBy(dx: -6, dy: -6)) }
+        if revealCursor && !order.isEmpty { scrollToVisible(rect(cursor).insetBy(dx: -6, dy: -6)) }
         hover = -1
         needsDisplay = true
     }
@@ -511,7 +535,7 @@ final class ReviewTiles: NSView {
             let caption = content.caption.gridRect
             let name = "\(i + 1)    \(url.lastPathComponent)"
             textLabel(name, caption, .control, cursor == n ? ink : muted, .left, mono: true)
-            if let look = editor?.looks[url]?.title {
+            if let look = editor?.look(url)?.title {
                 // Give the filename priority and drop a sliver of a label.
                 let space = caption.left(min(caption.width, chromeWidth(name) + 14))
                 if space.width >= 60 { textLabel(look, space, .caption, dim, .right) }

@@ -415,7 +415,7 @@ final class AgentCommands {
             var row: Fields = ["index": i + 1, "filename": file.lastPathComponent, "unsaved": doc?.dirty == true]
             row.merge(formatFields(file)) { _, value in value }
             if let note = doc?.review { row["review"] = reviewFields(note) }
-            if let film = doc?.film ?? editor.looks[file] { row["look"] = film.title }
+            if let film = editor.look(file) { row["look"] = film.title }
             return row
         }
     }
@@ -642,7 +642,7 @@ final class AgentCommands {
         if picks != nil && target != .grid { throw CommandError("Use picks_only with the grid view.") }
         if let film {
             guard target == .grid else { throw CommandError("Use film with the grid view.") }
-            guard film == "all" || e.looks.values.contains(where: { $0.title == film }) else {
+            guard film == "all" || e.files.contains(where: { e.look($0)?.title == film }) else {
                 throw CommandError("No photo has that look. Use a look from iris_list, or all.")
             }
         }
@@ -708,7 +708,8 @@ final class AgentCommands {
             if sheet {
                 contact(range, reply)
             } else {
-                reply(["photos": rows(range), "count": e.files.count, "revision": stamp])
+                reply(["photos": rows(range), "count": e.files.count, "revision": stamp,
+                       "loading_looks": e.loadingLooks])
             }
             return
         }

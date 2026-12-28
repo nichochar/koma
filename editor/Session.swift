@@ -232,7 +232,7 @@ final class Editor: NSView, NSWindowDelegate {
     private var shootID = UUID()
     let fetch = OperationQueue()
     let strip = OperationQueue()
-    private let lookScan = OperationQueue()
+    let lookScan = OperationQueue()
     let adjustments = DispatchQueue(label: "iris.adjustments", qos: .userInteractive)
 
     override init(frame: NSRect) {
@@ -429,12 +429,21 @@ final class Editor: NSView, NSWindowDelegate {
                 DispatchQueue.main.async {
                     guard let self, self.shootID == shoot else { return }
                     self.lookBatches -= 1
-                    for (url, look) in found { self.looks[url] = look }
-                    if !found.isEmpty { self.reviewGrid?.refreshLooks() }
+                    self.acceptLooks(found)
                 }
             }
         }
     }
+
+    func acceptLooks(_ found: [(URL, FilmLook)]) {
+        guard !found.isEmpty else { return }
+        for (url, look) in found { looks[url] = look }
+        reviewGrid?.refreshLooks()
+    }
+
+    // An opened photo knows its look before the folder scan reaches it.
+    // Lists, filters and labels all go through here so they agree.
+    func look(_ url: URL) -> FilmLook? { drafts[url]?.film ?? looks[url] }
 
     func show(_ error: Error) {
         let alert = NSAlert(error: error)
