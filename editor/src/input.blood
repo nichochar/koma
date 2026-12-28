@@ -26,6 +26,7 @@ pub fn key_command(code: i32, ascii: i32, repeated: bool, compare: bool, focus: 
                 118 => if compare { -5 } else { 15 }, // V
                 111 => 16, // O
                 109 => 34, // M
+                105 => 35, // I
                 102 => 5, // F
                 _ => 0,
             }
@@ -51,6 +52,7 @@ pub fn route(id: i32, index: i32, count: i32, view: i32, focus: bool, ready: boo
         if !compare || focus || !ready { return 0 }
         return if id == 19 { 16 } else { id }
     }
+    if id == 35 { return if ready { id } else { 0 } }
     if id == 29 { return if compare && ready { 5 } else { 0 } }
     if compare {
         if id != 2 && id != 3 && id != 4 && id != 6 { return 0 }
@@ -150,6 +152,9 @@ test "keyboard review toggles, grids and write commands respect key repeats" {
     assert route(8, 1, 3, 2, false, true, true) == 102
     assert route(14, 1, 3, 2, false, true, true) == 0
     assert route(6, 1, 3, 0, false, true, false) == 0
+    assert key_command(0, 105, false, true, false, 0, 0) == 35 && key_command(0, 73, true, false, false, 0, 0) == 0
+    assert route(35, 1, 3, 2, false, true, true) == 35 && route(35, 1, 3, 3, false, true, true) == 0
+    assert route(35, 1, 3, 0, false, true, false) == 0
 }
 
 test "pointer starts new crops, moves existing crops, and zooms on double click" {

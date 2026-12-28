@@ -1,0 +1,527 @@
+namespace iris
+
+// Fujifilm cameras write the settings behind each JPEG into the MakerNote.
+// Read them from the camera file so a photo can say which look it carries.
+// Tag meanings follow https://exiftool.org/TagNames/FujiFilm.html.
+pub const UNSET: i32 = -999
+
+// Tones are in tenths of a stop on the camera's own scale, so -1.5 is -15.
+// Dynamic range is 0 for Auto, a percentage, or -1 Weak, -2 Strong and
+// -3 Auto for D Range Priority. Strengths run 0 Off, 1 Weak, 2 Strong.
+@repr(C) @derive(Copy)
+pub struct Film {
+    simulation: i32, range: i32, grain: i32, grain_size: i32, chrome: i32, chrome_blue: i32
+    balance: i32, kelvin: i32, red: i32, blue: i32
+    highlight: i32, shadow: i32, color: i32, sharpness: i32, noise: i32, clarity: i32
+}
+
+priv const PROVIA: i32 = 1
+priv const VELVIA: i32 = 2
+priv const ASTIA: i32 = 3
+priv const CLASSIC_CHROME: i32 = 4
+priv const PRO_NEG_HI: i32 = 5
+priv const PRO_NEG_STD: i32 = 6
+priv const CLASSIC_NEG: i32 = 7
+priv const ETERNA: i32 = 8
+priv const BLEACH_BYPASS: i32 = 9
+priv const NOSTALGIC_NEG: i32 = 10
+priv const REALA_ACE: i32 = 11
+priv const ACROS: i32 = 12 // Followed by its yellow, red and green filters.
+priv const MONOCHROME: i32 = 16 // The same three filters follow.
+priv const SEPIA: i32 = 20
+priv const FORTE_CHROME: i32 = 21
+
+priv const KELVIN: i32 = 4080
+
+priv fn no_film() -> Film {
+    Film { simulation: 0, range: UNSET, grain: UNSET, grain_size: UNSET, chrome: UNSET, chrome_blue: UNSET,
+        balance: UNSET, kelvin: UNSET, red: UNSET, blue: UNSET, highlight: UNSET, shadow: UNSET,
+        color: UNSET, sharpness: UNSET, noise: UNSET, clarity: UNSET }
+}
+
+priv fn simulation_of(mode: u64) -> i32 {
+    match mode {
+        0 => PROVIA,
+        0x120 => ASTIA,
+        0x200 => VELVIA,
+        0x400 => VELVIA,
+        0x500 => PRO_NEG_STD,
+        0x501 => PRO_NEG_HI,
+        0x600 => CLASSIC_CHROME,
+        0x700 => ETERNA,
+        0x800 => CLASSIC_NEG,
+        0x900 => BLEACH_BYPASS,
+        0xa00 => NOSTALGIC_NEG,
+        0xb00 => REALA_ACE,
+        0xc00 => FORTE_CHROME,
+        _ => 0,
+    }
+}
+
+// Black and white simulations live in the color tag instead of the film tag.
+priv fn monochrome_of(color: u64) -> i32 {
+    match color {
+        0x300 => MONOCHROME,
+        0x302 => MONOCHROME + 1,
+        0x301 => MONOCHROME + 2,
+        0x303 => MONOCHROME + 3,
+        0x310 => SEPIA,
+        0x500 => ACROS,
+        0x502 => ACROS + 1,
+        0x501 => ACROS + 2,
+        0x503 => ACROS + 3,
+        _ => 0,
+    }
+}
+
+priv fn color_of(value: u64) -> i32 {
+    match value {
+        0 => 0,
+        0x80 => 1,
+        0x100 => 2,
+        0xc0 => 3,
+        0xe0 => 4,
+        0x180 => -1,
+        0x400 => -2,
+        0x4c0 => -3,
+        0x4e0 => -4,
+        _ => UNSET,
+    }
+}
+
+priv fn sharpness_of(value: u64) -> i32 {
+    match value {
+        0 => -4,
+        1 => -3,
+        2 => -2,
+        0x82 => -1,
+        3 => 0,
+        0x84 => 1,
+        4 => 2,
+        5 => 3,
+        6 => 4,
+        _ => UNSET,
+    }
+}
+
+priv fn noise_of(value: u64) -> i32 {
+    match value {
+        0 => 0,
+        0x180 => 1,
+        0x100 => 2,
+        0x1c0 => 3,
+        0x1e0 => 4,
+        0x280 => -1,
+        0x200 => -2,
+        0x2c0 => -3,
+        0x2e0 => -4,
+        _ => UNSET,
+    }
+}
+
+priv fn strength_of(value: u64) -> i32 {
+    match value {
+        0 => 0,
+        32 => 1,
+        64 => 2,
+        _ => UNSET,
+    }
+}
+
+// MakerNote LONGs hold two's complement values.
+priv fn signed(value: u64) -> i64 {
+    if value >= 0x80000000 { value.to_i64() - 0x100000000 } else { value.to_i64() }
+}
+
+// Reject wild values from an unknown body instead of showing nonsense.
+priv fn scaled(value: u64, times: i64, over: i64, limit: i64) -> i32 {
+    let n = signed(value) * times / over
+    if n < -limit || n > limit { UNSET } else { n.to_i32() }
+}
+
+// Find one entry in a directory that directory_end has already validated.
+priv fn entry_of(d: [u8], first: u64, end: u64, little: bool, tag: u64) -> u64 {
+    for i in 0..(end - first - 2) / 12 {
+        let entry = first + 2 + i * 12
+        if tiff16(d, entry, little) == tag { return entry }
+    }
+    0
+}
+
+// MakerNote directories are little endian and may omit the next-IFD link.
+priv fn read_note(d: [u8]) -> Film {
+    let film = no_film()
+    if d.len() < 14 || !std.bytes.starts_with(d, b"FUJIFILM") { return film }
+    let first = std.bytes.load_u32_le(d, 8).to_u64()
+    if first < 12 || first + 2 > d.len() { return film }
+    let end = first + 2 + tiff16(d, first, true) * 12
+    if end > d.len() { return film }
+    let mono: i32 = 0
+    let manual = false
+    let developed: i32 = UNSET
+    let priority: i32 = 0
+    let small = false
+    for i in 0..(end - first - 2) / 12 {
+        let entry = first + 2 + i * 12
+        let tag = tiff16(d, entry, true)
+        let short = tiff16(d, entry + 2, true) == 3
+        let value = if short { tiff16(d, entry + 8, true) } else { tiff32(d, entry + 8, true) }
+        match tag {
+            0x1001 => { film.sharpness = sharpness_of(value) },
+            0x1002 => { film.balance = value.to_i32() },
+            0x1003 => {
+                mono = monochrome_of(value)
+                film.color = color_of(value)
+            },
+            0x1005 => { film.kelvin = value.to_i32() },
+            0x100a => {
+                // Two LONGs never fit inline. Offsets start at the MakerNote.
+                let at = tiff32(d, entry + 8, true)
+                if tiff32(d, entry + 4, true) == 2 && at + 8 <= d.len() {
+                    film.red = scaled(tiff32(d, at, true), 1, 20, 9)
+                    film.blue = scaled(tiff32(d, at + 4, true), 1, 20, 9)
+                }
+            },
+            0x100e => { film.noise = noise_of(value) },
+            0x100f => { film.clarity = scaled(value, 1, 1000, 5) },
+            0x1040 => { film.shadow = scaled(value, -10, 16, 40) },
+            0x1041 => { film.highlight = scaled(value, -10, 16, 40) },
+            0x1047 => {
+                // Some bodies pack a small size into the strength.
+                small = value == 16 || value == 48
+                film.grain = if value == 16 { 1 } else if value == 48 { 2 } else { strength_of(value) }
+            },
+            0x1048 => { film.chrome = strength_of(value) },
+            0x104c => { film.grain_size = if value == 16 { 1 } else if value == 32 { 2 } else { 0 } },
+            0x104e => { film.chrome_blue = strength_of(value) },
+            0x1401 => { film.simulation = simulation_of(value) },
+            0x1402 => {
+                manual = value == 1
+                film.range = match value {
+                    0 => 0,
+                    0x100 => 100,
+                    0x200 => 230,
+                    0x201 => 400,
+                    _ => UNSET,
+                }
+            },
+            0x1403 => { developed = value.to_i32() },
+            0x1443 => { if priority == 0 && value == 0 { priority = -3 } },
+            0x1445 => { priority = if value == 2 { -2 } else { -1 } },
+            _ => {},
+        }
+    }
+    if small && film.grain_size <= 0 { film.grain_size = 1 }
+    if manual { film.range = developed }
+    if priority != 0 { film.range = priority }
+    if mono != 0 { film.simulation = mono }
+    if film.balance != KELVIN { film.kelvin = UNSET }
+    if film.simulation == 0 { no_film() } else { film }
+}
+
+priv fn read_exif(d: [u8]) -> Film {
+    if d.len() < 8 { return no_film() }
+    let little = d[0] == 0x49
+    if (!little && d[0] != 0x4d) || d[1] != d[0] || tiff16(d, 2, little) != 42 { return no_film() }
+    let first = tiff32(d, 4, little)
+    let end = directory_end(d, first, little)
+    if end == 0 { return no_film() }
+    let link = entry_of(d, first, end, little, 0x8769)
+    if link == 0 { return no_film() }
+    let exif = tiff32(d, link + 8, little)
+    let limit = directory_end(d, exif, little)
+    if limit == 0 { return no_film() }
+    let note = entry_of(d, exif, limit, little, 0x927c)
+    if note == 0 { return no_film() }
+    let size = tiff32(d, note + 4, little)
+    let at = tiff32(d, note + 8, little)
+    if at + size > d.len() { return no_film() }
+    read_note(d[at..at + size])
+}
+
+// A RAF wraps the camera's own JPEG, which carries the same settings. Its
+// position sits at a fixed place in the RAF header.
+@export("iris_film")
+pub fn film_of(data: [u8]) -> Film {
+    if data.len() >= 92 && std.bytes.starts_with(data, b"FUJIFILMCCD-RAW ") {
+        let at = std.bytes.load_u32_be(data, 84).to_u64()
+        let size = std.bytes.load_u32_be(data, 88).to_u64()
+        if at < 92 || at + size > data.len() { return no_film() }
+        return jpeg_film(data[at..at + size])
+    }
+    jpeg_film(data)
+}
+
+priv fn jpeg_film(data: [u8]) -> Film {
+    let info = scan_header(data)
+    if info.exif == 0 { return no_film() }
+    read_exif(data[info.exif + 10..info.exif_end])
+}
+
+// Published recipes for the X100VI's sensor generation. UNSET means the
+// recipe leaves that setting out. Sources sit beside each entry.
+priv const RECIPES: [Film; 11] = [
+    // fujixweekly.com/2022/06/11/fujifilm-x-trans-iv-film-simulation-recipe-reggies-portra
+    Film { simulation: CLASSIC_CHROME, range: 0, grain: 1, grain_size: 1, chrome: 2, chrome_blue: 1,
+        balance: 0, kelvin: UNSET, red: 2, blue: -4, highlight: -10, shadow: -10,
+        color: 2, sharpness: -2, noise: -4, clarity: 0 },
+    // fujixweekly.com/2022/11/28/kodachrome-64-fujifilm-x-t5-x-trans-v-film-simulation-recipe
+    Film { simulation: CLASSIC_CHROME, range: 200, grain: 1, grain_size: 1, chrome: 2, chrome_blue: 0,
+        balance: 0x100, kelvin: UNSET, red: 2, blue: -5, highlight: 0, shadow: 5,
+        color: 2, sharpness: 1, noise: -4, clarity: 3 },
+    // fujixweekly.com/2023/10/24/kodak-gold-200-fujifilm-x-t5-x-trans-v-film-simulation-recipe
+    Film { simulation: CLASSIC_CHROME, range: 400, grain: 2, grain_size: 1, chrome: 1, chrome_blue: 0,
+        balance: 0x100, kelvin: UNSET, red: 4, blue: -5, highlight: -15, shadow: 5,
+        color: 3, sharpness: -2, noise: -4, clarity: -2 },
+    // fujixweekly.com/2022/12/06/pacific-blues-fujifilm-x-t5-x-trans-v-film-simulation-recipe
+    Film { simulation: CLASSIC_NEG, range: 400, grain: 2, grain_size: 2, chrome: 2, chrome_blue: 1,
+        balance: KELVIN, kelvin: 5800, red: 1, blue: -3, highlight: -20, shadow: 30,
+        color: 4, sharpness: -2, noise: -4, clarity: -3 },
+    // fujixweekly.com/2024/06/20/easy-reala-ace-fujifilm-x100vi-x-trans-v-film-simulation-recipe
+    Film { simulation: REALA_ACE, range: 400, grain: 1, grain_size: 1, chrome: 2, chrome_blue: 1,
+        balance: 0, kelvin: UNSET, red: 0, blue: 0, highlight: -10, shadow: 0,
+        color: 0, sharpness: 0, noise: -4, clarity: 0 },
+    // fujixweekly.com/2024/04/16/cinestill-800t-fujifilm-x-trans-v-film-simulation-recipe
+    Film { simulation: ETERNA, range: 400, grain: 2, grain_size: 2, chrome: 2, chrome_blue: 1,
+        balance: 0x302, kelvin: UNSET, red: -6, blue: -4, highlight: 0, shadow: 20,
+        color: 4, sharpness: -3, noise: -4, clarity: -5 },
+    // fujixweekly.com/2020/06/18/fujifilm-x100v-film-simulation-recipe-kodak-tri-x-400
+    Film { simulation: ACROS, range: 200, grain: 2, grain_size: 2, chrome: 2, chrome_blue: 0,
+        balance: 0x100, kelvin: UNSET, red: 9, blue: -9, highlight: 0, shadow: 30,
+        color: UNSET, sharpness: 1, noise: -4, clarity: 4 },
+    // fujixweekly.com/2023/04/25/getting-a-wes-anderson-look-from-your-fujifilm-camera-4-new-film-simulation-recipes
+    Film { simulation: CLASSIC_CHROME, range: -2, grain: 1, grain_size: 1, chrome: 0, chrome_blue: 1,
+        balance: KELVIN, kelvin: 4350, red: 6, blue: -8, highlight: UNSET, shadow: UNSET,
+        color: 4, sharpness: -2, noise: -4, clarity: -3 },
+    // fujixweekly.com/2022/11/27/1970s-summer-fujifilm-x-t5-x-trans-v-film-simulation-recipe
+    Film { simulation: NOSTALGIC_NEG, range: 400, grain: 2, grain_size: 2, chrome: 2, chrome_blue: 2,
+        balance: KELVIN, kelvin: 6500, red: -1, blue: -4, highlight: -20, shadow: -5,
+        color: -2, sharpness: -2, noise: -4, clarity: -3 },
+    // fujixweekly.com/2025/10/28/vivid-velvia-fujifilm-x-e5-x-trans-v-film-simulation-recipe
+    Film { simulation: VELVIA, range: 400, grain: 1, grain_size: 1, chrome: 2, chrome_blue: 1,
+        balance: 2, kelvin: UNSET, red: 1, blue: -3, highlight: -10, shadow: -10,
+        color: 4, sharpness: 1, noise: -4, clarity: 3 },
+    // fujixrecipe.com/recipe/last-summer-roll
+    Film { simulation: CLASSIC_NEG, range: 400, grain: 1, grain_size: 1, chrome: 2, chrome_blue: 2,
+        balance: 0, kelvin: UNSET, red: 3, blue: -5, highlight: -20, shadow: 5,
+        color: 4, sharpness: 0, noise: -4, clarity: 0 },
+]
+
+priv fn recipe_name(id: i32) -> [u8] {
+    match id {
+        0 => b"Reggie's Portra",
+        1 => b"Kodachrome 64",
+        2 => b"Kodak Gold 200",
+        3 => b"Pacific Blues",
+        4 => b"Easy Reala Ace",
+        5 => b"CineStill 800T",
+        6 => b"Kodak Tri-X 400",
+        7 => b"Vibrant Arizona",
+        8 => b"1970's Summer",
+        9 => b"Vivid Velvia",
+        10 => b"Last Summer Roll",
+        _ => b"",
+    }
+}
+
+priv fn simulation_name(id: i32) -> [u8] {
+    match id {
+        1 => b"Provia",
+        2 => b"Velvia",
+        3 => b"Astia",
+        4 => b"Classic Chrome",
+        5 => b"Pro Neg. Hi",
+        6 => b"Pro Neg. Std",
+        7 => b"Classic Neg.",
+        8 => b"Eterna",
+        9 => b"Bleach Bypass",
+        10 => b"Nostalgic Neg.",
+        11 => b"Reala Ace",
+        12 => b"Acros",
+        13 => b"Acros + Yellow",
+        14 => b"Acros + Red",
+        15 => b"Acros + Green",
+        16 => b"Monochrome",
+        17 => b"Monochrome + Yellow",
+        18 => b"Monochrome + Red",
+        19 => b"Monochrome + Green",
+        20 => b"Sepia",
+        21 => b"Forte Chrome",
+        _ => b"",
+    }
+}
+
+// Copy a name into the host's buffer and return its length.
+@export("iris_film_name")
+pub fn film_name(id: i32, recipe: bool, mut out: [u8]) -> i32 {
+    let name = if recipe { recipe_name(id) } else { simulation_name(id) }
+    if name.len() > out.len() { return 0 }
+    std.slice.copy_bytes(mut out[..name.len()], name).to_i32()
+}
+
+@export("iris_recipe_film")
+pub fn recipe_film(id: i32) -> Film {
+    if id < 0 || id >= RECIPES.len().to_i32() { no_film() } else { RECIPES[id.to_u64()] }
+}
+
+// One bit per setting a photographer sees, in the order of the film card.
+// A recipe that omits a setting accepts any value.
+priv fn film_changes(photo: Film, recipe: Film) -> i32 {
+    let mask: i32 = 0
+    if photo.range != recipe.range { mask = mask | 1 }
+    if photo.grain != recipe.grain || (recipe.grain != 0 && photo.grain_size != recipe.grain_size) { mask = mask | 2 }
+    if photo.chrome != recipe.chrome { mask = mask | 4 }
+    if photo.chrome_blue != recipe.chrome_blue { mask = mask | 8 }
+    if photo.balance != recipe.balance || photo.kelvin != recipe.kelvin { mask = mask | 16 }
+    if photo.red != recipe.red || photo.blue != recipe.blue { mask = mask | 32 }
+    if recipe.highlight != UNSET && photo.highlight != recipe.highlight { mask = mask | 64 }
+    if recipe.shadow != UNSET && photo.shadow != recipe.shadow { mask = mask | 128 }
+    if recipe.color != UNSET && photo.color != recipe.color { mask = mask | 256 }
+    if photo.sharpness != recipe.sharpness { mask = mask | 512 }
+    if photo.noise != recipe.noise { mask = mask | 1024 }
+    if photo.clarity != recipe.clarity { mask = mask | 2048 }
+    mask
+}
+
+priv fn bits(mask: i32) -> i32 {
+    let n: i32 = 0
+    for i in 0..12 { if mask & (1 << i.to_i32()) != 0 { n += 1 } }
+    n
+}
+
+priv fn film_family(simulation: i32) -> i32 {
+    if simulation >= ACROS && simulation < ACROS + 4 { ACROS } else { simulation }
+}
+
+// recipe is -1 without a match. changes marks settings that differ from it.
+@repr(C) @derive(Copy)
+pub struct FilmMatch { recipe: i32, changes: i32 }
+
+// The film simulation must agree. Past two other changes the photo has a look
+// of its own, and naming a recipe would mislead.
+@export("iris_film_match")
+pub fn film_match(photo: Film) -> FilmMatch {
+    let best = FilmMatch { recipe: -1, changes: 0 }
+    if photo.simulation == 0 { return best }
+    let fewest: i32 = 3
+    for i in 0..RECIPES.len() {
+        if film_family(photo.simulation) != RECIPES[i].simulation { continue }
+        let changes = film_changes(photo, RECIPES[i])
+        if bits(changes) < fewest {
+            fewest = bits(changes)
+            best = FilmMatch { recipe: i.to_i32(), changes }
+        }
+    }
+    best
+}
+
+test "each recipe matches itself and none is close to another" {
+    for i in 0..RECIPES.len() {
+        let m = film_match(RECIPES[i])
+        assert m.recipe == i.to_i32() && m.changes == 0
+        assert recipe_name(i.to_i32()).len() > 0
+        for j in 0..RECIPES.len() {
+            if i != j && RECIPES[i].simulation == RECIPES[j].simulation {
+                assert bits(film_changes(RECIPES[i], RECIPES[j])) > 2
+            }
+        }
+    }
+    assert recipe_name(RECIPES.len().to_i32()).len() == 0
+}
+
+test "a small tweak stays close to a recipe and a different look has no name" {
+    let photo = recipe_film(0)
+    photo.sharpness = -1
+    let near = film_match(photo)
+    assert near.recipe == 0 && near.changes == 512
+    photo.clarity = 2
+    photo.color = -3
+    assert film_match(photo).recipe == -1
+    let tri_x = recipe_film(6)
+    tri_x.simulation = ACROS + 2
+    assert film_match(tri_x).recipe == 6 && film_match(tri_x).changes == 0
+    assert film_match(no_film()).recipe == -1
+}
+
+// Assemble an EXIF block by hand. Values repeat those an X100VI wrote.
+priv fn put_entry(mut d: [u8], at: u64, tag: u16, kind: u16, count: u32, value: u32) {
+    std.bytes.store_u16_le_slice(mut d, at, tag)
+    std.bytes.store_u16_le_slice(mut d, at + 2, kind)
+    std.bytes.store_u32_le_slice(mut d, at + 4, count)
+    std.bytes.store_u32_le_slice(mut d, at + 8, value)
+}
+
+test "film settings come from the MakerNote in a JPEG or a RAF" {
+    let raf: [u8; 420] = [0; 420]
+    std.slice.copy_bytes(mut raf[..16], b"FUJIFILMCCD-RAW ")
+    std.bytes.store_u32_be_slice(mut raf, 84, 100)
+    std.bytes.store_u32_be_slice(mut raf, 88, 320)
+    // SOI, APP1 through byte 418 and SOS.
+    std.slice.copy_bytes(mut raf[100..112], b"\xff\xd8\xff\xe1\x01\x3a\x45xif\x00\x00")
+    std.slice.copy_bytes(mut raf[418..420], b"\xff\xda")
+    let t: u64 = 112
+    std.slice.copy_bytes(mut raf[t..t + 8], b"II\x2a\x00\x08\x00\x00\x00")
+    raf[t + 8] = 1
+    put_entry(mut raf, t + 10, 0x8769, 4, 1, 26)
+    raf[t + 26] = 1
+    put_entry(mut raf, t + 28, 0x927c, 7, 250, 44)
+    let note = t + 44
+    std.slice.copy_bytes(mut raf[note..note + 12], b"FUJIFILM\x0c\x00\x00\x00")
+    raf[note + 12] = 17
+    let tags: [u16; 17] = [0x1001, 0x1002, 0x1003, 0x100a, 0x100e, 0x100f, 0x1040, 0x1041, 0x1047, 0x1048,
+        0x104c, 0x104e, 0x1400, 0x1401, 0x1402, 0x1005, 0x140b]
+    let kinds: [u16; 17] = [3, 3, 3, 9, 3, 9, 9, 9, 9, 9, 3, 9, 3, 3, 3, 3, 3]
+    let values: [u32; 17] = [130, 0, 256, 222, 736, 0, 16, 16, 32, 64, 16, 32, 1, 1536, 0, 5000, 100]
+    for i in 0..17 {
+        let count: u32 = if tags[i] == 0x100a { 2 } else { 1 }
+        put_entry(mut raf, note + 14 + i * 12, tags[i], kinds[i], count, values[i])
+    }
+    std.bytes.store_u32_le_slice(mut raf, note + 222, 40)
+    std.bytes.store_u32_le_slice(mut raf, note + 226, 0xffffffb0)
+    let film = film_of(raf)
+    assert film.simulation == CLASSIC_CHROME && film.range == 0
+    assert film.grain == 1 && film.grain_size == 1 && film.chrome == 2 && film.chrome_blue == 1
+    assert film.balance == 0 && film.kelvin == UNSET && film.red == 2 && film.blue == -4
+    assert film.highlight == -10 && film.shadow == -10 && film.color == 2
+    assert film.sharpness == -1 && film.noise == -4 && film.clarity == 0
+    assert film_of(raf[100..]).sharpness == -1
+    assert film_match(film).recipe == 0 && film_match(film).changes == 512
+    // Black and white, manual dynamic range and a negative clarity.
+    put_entry(mut raf, note + 14 + 2 * 12, 0x1003, 3, 1, 0x501)
+    put_entry(mut raf, note + 14 + 14 * 12, 0x1402, 3, 1, 1)
+    put_entry(mut raf, note + 14 + 12 * 12, 0x1403, 3, 1, 400)
+    put_entry(mut raf, note + 14 + 5 * 12, 0x100f, 9, 1, 0xfffff830)
+    let mono = film_of(raf)
+    assert mono.simulation == ACROS + 2 && mono.color == UNSET
+    assert mono.range == 400 && mono.clarity == -2
+    // A manual value ignores an explicit setting's percentage, and D Range
+    // Priority wins over both. 0x1403 is gone for the explicit settings.
+    put_entry(mut raf, note + 14 + 12 * 12, 0x1400, 3, 1, 1)
+    let ranges: [u32; 3] = [0x100, 0x200, 0x201]
+    let percents: [i32; 3] = [100, 230, 400]
+    for i in 0..3 {
+        put_entry(mut raf, note + 14 + 14 * 12, 0x1402, 3, 1, ranges[i])
+        assert film_of(raf).range == percents[i]
+    }
+    put_entry(mut raf, note + 14 + 12 * 12, 0x1445, 3, 1, 2)
+    assert film_of(raf).range == -2
+    // Packed grain without a size tag, then a separate size tag.
+    put_entry(mut raf, note + 14 + 10 * 12, 0x1400, 3, 1, 1)
+    put_entry(mut raf, note + 14 + 8 * 12, 0x1047, 9, 1, 16)
+    assert film_of(raf).grain == 1 && film_of(raf).grain_size == 1
+    put_entry(mut raf, note + 14 + 8 * 12, 0x1047, 9, 1, 48)
+    assert film_of(raf).grain == 2 && film_of(raf).grain_size == 1
+    put_entry(mut raf, note + 14 + 8 * 12, 0x1047, 9, 1, 64)
+    put_entry(mut raf, note + 14 + 10 * 12, 0x104c, 3, 1, 32)
+    assert film_of(raf).grain == 2 && film_of(raf).grain_size == 2
+    // Forte Chrome keeps its other settings and has no published recipe.
+    put_entry(mut raf, note + 14 + 2 * 12, 0x1003, 3, 1, 0x100)
+    put_entry(mut raf, note + 14 + 13 * 12, 0x1401, 3, 1, 0xc00)
+    let forte = film_of(raf)
+    assert forte.simulation == FORTE_CHROME && forte.color == 2 && forte.red == 2
+    assert film_match(forte).recipe == -1
+    // Damaged lengths yield no settings instead of reading past the file.
+    for size in 0..420 { assert film_of(raf[..size]).simulation == 0 }
+    std.bytes.store_u32_le_slice(mut raf, note + 8, 0xfffffff0)
+    assert film_of(raf).simulation == 0
+}

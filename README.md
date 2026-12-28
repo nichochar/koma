@@ -61,6 +61,7 @@ Start a fresh chat with Koma open. Try **“Use $koma-review on this folder. Kee
 | Review light and color | **V** opens Compare. If the framing also changed, **M** matches the crop on both sides. |
 | See exactly what was cut | Toggle **O** in Compare or hold **Space** for the original. |
 | Refine a draft | **C** to crop, **⇧G** to cycle guides, **H** to trace a horizon, **E** for light and color. |
+| Know which Fujifilm look I shot with | Read its name beside the camera details and press **I** for every setting. In Grid, filter the shoot by look. |
 | Undo the last edit on this photo | **⌘Z** works for your edits and the agent's. |
 | Keep one or all | **⌘S** saves the current draft. **⇧⌘S** reviews all pending edits, including unstarred and manual drafts. |
 | Get the camera file back | **R** asks for confirmation before restoring the original. |

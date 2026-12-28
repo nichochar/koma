@@ -665,6 +665,11 @@ extension Editor: NSViewToolTipOwner {
             symbol(t.id == 32 ? "rotate.left" : "rotate.right", r.center, 14, tint)
         case 31:
             iconTitle("level", horizon ? "Cancel line" : "Draw horizon", r, tint)
+        case 35:
+            // Crop and Adjust draw the look with the capture details.
+            if t.value == 1, let look = draft?.film {
+                textLabel(look.title, r.insetBy(dx: 12, dy: 0), .caption, hot ? ink : muted)
+            }
         default: break
         }
     }
@@ -674,11 +679,15 @@ extension Editor: NSViewToolTipOwner {
         let v = doc.revision
         let raw = before ? iris_Recipe(doc.info, nil) : v
         let size = "\(Int(raw.w.rounded())) × \(Int(raw.h.rounded()))"
-        let left = [doc.info.camera, doc.info.exposure].filter { !$0.isEmpty }.joined(separator: "    ·    ")
-        textLabel(
-            left.isEmpty ? doc.format.label : left,
-            r.right(left.count < 52 && r.width > 820 && !before ? r.width / 2 + 90 : 293), .caption, muted,
-            mono: true)
+        let look = doc.film?.title
+        let capture = [doc.info.camera, doc.info.exposure].filter { !$0.isEmpty }
+        let left = ([look].compactMap { $0 } + capture).joined(separator: "    ·    ")
+        let details = r.right(left.count < 52 && r.width > 820 && !before ? r.width / 2 + 90 : 293)
+        textLabel(look ?? (left.isEmpty ? doc.format.label : left), details, .caption, look == nil ? muted : ink, mono: true)
+        if let look, !capture.isEmpty {
+            textLabel("    ·    " + capture.joined(separator: "    ·    "),
+                      details.left(min(details.width, chromeWidth(look, .caption))), .caption, muted, mono: true)
+        }
         textLabel(size, r, .caption, ink, .right, mono: true)
         var state = "Original"
         if !before {

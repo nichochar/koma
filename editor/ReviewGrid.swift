@@ -6,8 +6,8 @@ private extension iris_Box {
 
 // AppKit supplies radio-button semantics and keyboard focus. The visuals
 // and pointer states match the common mode switcher above the grid.
-private final class ReviewFilter: NSButton {
-    private var hot = false { didSet { needsDisplay = true } }
+private class ReviewFilter: NSButton {
+    fileprivate var hot = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
     var inset: CGFloat = 0
     override var isFlipped: Bool { true }
@@ -32,6 +32,18 @@ private final class ReviewFilter: NSButton {
     }
 }
 
+// Opens a menu of the looks in this shoot. It stays hidden without any.
+private final class FilmFilter: ReviewFilter {
+    var active = false { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
+        let shade = surface(bounds, .button, enabled: isEnabled, selected: active, hot: hot, down: isHighlighted)
+        textLabel(title, CGRect(x: 12, y: 0, width: bounds.width - 38, height: bounds.height), .control, shade, mono: true)
+        symbol("chevron.down", CGPoint(x: bounds.maxX - 17, y: bounds.midY), 10, muted)
+    }
+}
+
 private final class GridScroll: NSScrollView {
     override func scrollWheel(with event: NSEvent) {
         if let grid = superview as? ReviewGrid { grid.focusForBrowsing() }
@@ -46,6 +58,7 @@ final class ReviewGrid: NSView {
     private let scroll = GridScroll()
     private let all = ReviewFilter()
     private let picks = ReviewFilter()
+    private let films = FilmFilter()
     private var bar: iris_GridBar
     let tiles: ReviewTiles
     private let scan = OperationQueue()
@@ -62,7 +75,7 @@ final class ReviewGrid: NSView {
     init(editor: Editor, size: CGSize) {
         self.editor = editor
         editorIndex = editor.index
-        bar = iris_grid_bar(size.width, size.height)
+        bar = iris_grid_bar(size.width, size.height, false)
         tiles = ReviewTiles(editor: editor, size: bar.photos.gridRect.size)
         super.init(frame: CGRect(origin: .zero, size: size))
         // AppKit can expand dirty rectangles beyond a subview's bounds.
@@ -77,6 +90,10 @@ final class ReviewGrid: NSView {
             addSubview(button)
         }
         all.state = .on
+        films.setButtonType(.momentaryPushIn)
+        films.target = self
+        films.action = #selector(chooseFilm(_:))
+        films.font = uiFont(.control)
         scroll.frame = bar.photos.gridRect
         scroll.hasVerticalScroller = true
         scroll.scrollerStyle = .overlay
@@ -87,6 +104,7 @@ final class ReviewGrid: NSView {
         tiles.rebuild(picksOnly: false, preserving: editor.index)
         scanPicks(editor)
         refresh()
+        refreshLooks()
     }
 
     required init?(coder: NSCoder) { fatalError("Use init(editor:size:)") }
@@ -97,7 +115,8 @@ final class ReviewGrid: NSView {
     }
 
     private func positionViews() {
-        bar = iris_grid_bar(bounds.width, bounds.height)
+        bar = iris_grid_bar(bounds.width, bounds.height, films.superview != nil)
+        films.frame = bar.film.gridRect
         let track = bar.filter.gridRect.insetBy(dx: bar.segment_inset, dy: 0)
         for (i, button) in [all, picks].enumerated() {
             button.inset = bar.segment_inset
@@ -142,7 +161,7 @@ final class ReviewGrid: NSView {
         if moved {
             reveal(editorIndex)
         } else if picksOnly && changed {
-            picksOnly = !tiles.picks.isEmpty
+            picksOnly = !tiles.shownPicks.isEmpty
             tiles.rebuild(picksOnly: picksOnly, preserving: selectedIndex)
         }
         updateCounts()
@@ -154,16 +173,19 @@ final class ReviewGrid: NSView {
     // must reveal its tile, even if a filter or local cursor had hidden it.
     func reveal(_ index: Int) {
         guard !stopped, tiles.files.indices.contains(index) else { return }
-        if picksOnly && !tiles.picks.contains(index) {
-            picksOnly = false
-            updateCounts()
-        }
+        if picksOnly && !tiles.picks.contains(index) { picksOnly = false }
+        if !tiles.matchesFilm(index) { tiles.film = nil }
+        updateCounts()
         tiles.rebuild(picksOnly: picksOnly, preserving: index)
     }
 
     private func updateCounts() {
-        all.title = "All  \(tiles.files.count)"
-        let count = tiles.picks.count
+        let looks = tiles.looks
+        all.title = "All  \(tiles.film.flatMap { film in looks.first { $0.title == film }?.count } ?? tiles.files.count)"
+        films.title = tiles.film ?? "All looks"
+        films.active = tiles.film != nil
+        films.setAccessibilityLabel("Film look, " + films.title)
+        let count = tiles.shownPicks.count
         picks.title = loadingPicks && count == 0 ? "Picks  …" : "Picks  \(count)"
         picks.isEnabled = count > 0
         picks.state = picksOnly ? .on : .off
@@ -172,7 +194,7 @@ final class ReviewGrid: NSView {
 
     @discardableResult
     func setPicksOnly(_ enabled: Bool) -> Bool {
-        guard !stopped, !enabled || !tiles.picks.isEmpty else { return false }
+        guard !stopped, !enabled || !tiles.shownPicks.isEmpty else { return false }
         picksOnly = enabled
         updateCounts()
         tiles.rebuild(picksOnly: enabled, preserving: selectedIndex)
@@ -183,6 +205,54 @@ final class ReviewGrid: NSView {
         setPicksOnly(sender === picks)
         window?.makeFirstResponder(self)
     }
+
+    var film: String? { tiles.film }
+    var looks: [(title: String, count: Int)] { tiles.looks }
+
+    // The menu appears once the background scan finds a look.
+    func refreshLooks() {
+        guard !stopped else { return }
+        tiles.refreshLooks()
+        if !tiles.looks.isEmpty && films.superview == nil {
+            addSubview(films)
+            positionViews()
+        }
+        if tiles.film != nil { tiles.updateMembership(picksOnly: picksOnly) }
+        updateCounts()
+        tiles.needsDisplay = true
+        needsDisplay = true
+    }
+
+    /// Show one look, or every photo with nil. Combines with Picks unless
+    /// that would leave the view empty.
+    @discardableResult
+    func setFilm(_ title: String?) -> Bool {
+        refreshLooks()
+        guard !stopped, title == nil || tiles.looks.contains(where: { $0.title == title }) else { return false }
+        tiles.film = title
+        if tiles.shownPicks.isEmpty { picksOnly = false }
+        updateCounts()
+        tiles.rebuild(picksOnly: picksOnly, preserving: selectedIndex)
+        needsDisplay = true
+        return true
+    }
+
+    @objc private func chooseFilm(_ sender: NSButton) {
+        let menu = NSMenu()
+        func add(_ title: String, _ look: String?, _ count: Int) {
+            let item = menu.addItem(withTitle: "\(title)  (\(count))", action: #selector(filmChosen(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = look
+            item.state = tiles.film == look ? .on : .off
+        }
+        add("All looks", nil, tiles.files.count)
+        menu.addItem(.separator())
+        for look in tiles.looks { add(look.title, look.title, look.count) }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+        window?.makeFirstResponder(self)
+    }
+
+    @objc private func filmChosen(_ item: NSMenuItem) { setFilm(item.representedObject as? String) }
 
     func move(_ offset: Int) { tiles.move(offset) }
 
@@ -243,6 +313,9 @@ final class ReviewTiles: NSView {
     private let indices: [URL: Int]
     var archivedPicks = Set<Int>()
     private(set) var picks = Set<Int>()
+    var film: String?
+    private(set) var looks: [(title: String, count: Int)] = []
+    var shownPicks: Set<Int> { film == nil ? picks : picks.filter(matchesFilm) }
     private let queue = OperationQueue()
     private let cache = NSCache<NSNumber, GridThumbnail>()
     private var pending = Set<Int>()
@@ -292,10 +365,46 @@ final class ReviewTiles: NSView {
     }
 
     func rebuild(picksOnly: Bool, preserving index: Int?) {
-        if picksOnly { order = picks.sorted() }
+        if film != nil { order = filmOrder(picksOnly: picksOnly) }
+        else if picksOnly { order = picks.sorted() }
         else if order.count != files.count { order = Array(files.indices) }
         cursor = index.flatMap(position) ?? 0
         reflow()
+    }
+
+    func matchesFilm(_ index: Int) -> Bool {
+        film == nil || editor?.look(files[index])?.title == film
+    }
+
+    private func filmOrder(picksOnly: Bool) -> [Int] {
+        files.indices.filter { matchesFilm($0) && (!picksOnly || picks.contains($0)) }
+    }
+
+    // Background results must not move the photos under the reader. Pin the
+    // first visible tile, and leave the cursor wherever it is.
+    func updateMembership(picksOnly: Bool) {
+        let next = filmOrder(picksOnly: picksOnly)
+        guard next != order else { return }
+        let top = visibleRect.minY
+        let n = Int(iris_review_row(&layoutGrid, top, false))
+        let anchor = order.indices.contains(n) ? (index: order[n], offset: rect(n).minY - top) : nil
+        let selected = selectedIndex
+        order = next
+        cursor = selected.flatMap(position) ?? max(0, min(cursor, order.count - 1))
+        reflow(revealCursor: false)
+        if let anchor, let moved = tileRect(for: anchor.index) {
+            scroll(CGPoint(x: 0, y: moved.minY - anchor.offset))
+        }
+    }
+
+    func tileRect(for index: Int) -> CGRect? { position(of: index).map(rect) }
+
+    // Most used first, then by name so equal counts never trade places.
+    func refreshLooks() {
+        guard let editor else { return }
+        let counts = Dictionary(files.compactMap { editor.look($0) }.map { ($0.title, 1) }, uniquingKeysWith: +)
+        looks = counts.map { (title: $0.key, count: $0.value) }
+            .sorted { $0.count == $1.count ? $0.title < $1.title : $0.count > $1.count }
     }
 
     private func position(of index: Int) -> Int? {
@@ -309,10 +418,10 @@ final class ReviewTiles: NSView {
         reflow()
     }
 
-    private func reflow() {
+    private func reflow(revealCursor: Bool = true) {
         layoutGrid = iris_review_grid(viewport.width, viewport.height, Int32(order.count))
         setFrameSize(CGSize(width: viewport.width, height: layoutGrid.height))
-        if !order.isEmpty { scrollToVisible(rect(cursor).insetBy(dx: -6, dy: -6)) }
+        if revealCursor && !order.isEmpty { scrollToVisible(rect(cursor).insetBy(dx: -6, dy: -6)) }
         hover = -1
         needsDisplay = true
     }
@@ -424,7 +533,13 @@ final class ReviewTiles: NSView {
                 } else { textLabel("Unavailable", frame, .caption, muted, .center) }
             } else { fetch(i, doc: doc, version: version) }
             let caption = content.caption.gridRect
-            textLabel("\(i + 1)    \(url.lastPathComponent)", caption, .control, cursor == n ? ink : muted, .left, mono: true)
+            let name = "\(i + 1)    \(url.lastPathComponent)"
+            textLabel(name, caption, .control, cursor == n ? ink : muted, .left, mono: true)
+            if let look = editor?.look(url)?.title {
+                // Give the filename priority and drop a sliver of a label.
+                let space = caption.left(min(caption.width, chromeWidth(name) + 14))
+                if space.width >= 60 { textLabel(look, space, .caption, dim, .right) }
+            }
             let accent = Palette.current.accent
             if pick { symbol("star.fill", CGPoint(x: content.star_x, y: caption.midY), 11, accent) }
             if version.dirty { box(CGRect(x: content.dot_x - 3, y: caption.midY - 3, width: 6, height: 6), accent, 3) }

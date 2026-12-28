@@ -63,6 +63,7 @@ final class Draft {
     let info: ImageInfo
     let format: PhotoFormat
     let grid: CGSize?
+    let film: FilmLook?
     var revision: iris_Recipe { didSet { generation &+= 1 } }
     private(set) var review: ReviewNote?
     var undo = [Step]()
@@ -91,6 +92,7 @@ final class Draft {
         review = file.review
         info = meta
         grid = Imaging.losslessCropGrid(file.source)
+        film = FilmLook(file.source)
         revision = iris_Recipe(meta, file.edit)
         guard iris_valid(&revision) else { throw ArchiveError.unrecognized(url) }
     }
@@ -221,10 +223,16 @@ final class Editor: NSView, NSWindowDelegate {
     var pending = Set<URL>()
     var failed = Set<URL>()
     var savedPicks = Set<URL>()
+    private(set) var looks = [URL: FilmLook]()
+    private var lookBatches = 0
+    var loadingLooks: Bool { lookBatches > 0 }
+    var filmCard: NSPopover?
+    var filmCardClosed: TimeInterval = 0
     private var thumbEdits = [URL: Edit]()
     private var shootID = UUID()
     let fetch = OperationQueue()
     let strip = OperationQueue()
+    let lookScan = OperationQueue()
     let adjustments = DispatchQueue(label: "iris.adjustments", qos: .userInteractive)
 
     override init(frame: NSRect) {
@@ -235,6 +243,8 @@ final class Editor: NSView, NSWindowDelegate {
         fetch.qualityOfService = .userInitiated
         strip.maxConcurrentOperationCount = 3
         strip.qualityOfService = .utility
+        lookScan.maxConcurrentOperationCount = 1
+        lookScan.qualityOfService = .utility
         registerForDraggedTypes([.fileURL])
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
@@ -389,6 +399,9 @@ final class Editor: NSView, NSWindowDelegate {
             pending.removeAll()
             failed.removeAll()
             savedPicks.removeAll()
+            lookScan.cancelAllOperations()
+            looks.removeAll()
+            lookBatches = 0
             thumbEdits.removeAll()
             shootID = UUID()
             drafts.removeAll()
@@ -400,8 +413,37 @@ final class Editor: NSView, NSWindowDelegate {
             first = 0
             window?.title = "Koma — " + root.lastPathComponent
             select(urls.firstIndex(where: { $0.lastPathComponent == selected.lastPathComponent }) ?? 0)
+            scanLooks()
         } catch { show(error) }
     }
+
+    // Saved edits keep the camera's MakerNote, so the visible files are
+    // enough. Each read touches the metadata at the front of the file.
+    private func scanLooks() {
+        let shoot = shootID
+        for start in stride(from: 0, to: files.count, by: 64) {
+            let batch = files[start..<min(files.count, start + 64)]
+            lookBatches += 1
+            lookScan.addOperation { [weak self] in
+                let found = batch.compactMap { url in FilmLook(url).map { (url, $0) } }
+                DispatchQueue.main.async {
+                    guard let self, self.shootID == shoot else { return }
+                    self.lookBatches -= 1
+                    self.acceptLooks(found)
+                }
+            }
+        }
+    }
+
+    func acceptLooks(_ found: [(URL, FilmLook)]) {
+        guard !found.isEmpty else { return }
+        for (url, look) in found { looks[url] = look }
+        reviewGrid?.refreshLooks()
+    }
+
+    // An opened photo knows its look before the folder scan reaches it.
+    // Lists, filters and labels all go through here so they agree.
+    func look(_ url: URL) -> FilmLook? { drafts[url]?.film ?? looks[url] }
 
     func show(_ error: Error) {
         let alert = NSAlert(error: error)
@@ -411,6 +453,7 @@ final class Editor: NSView, NSWindowDelegate {
     func select(_ i: Int) {
         guard !saving, files.indices.contains(i) else { return }
         cancelGesture()
+        filmCard?.close()
         index = i
         reviewGrid?.refresh()
         before = false

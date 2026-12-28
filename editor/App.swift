@@ -183,6 +183,7 @@ final class Koma: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         command(view, "Toggle Crop Outline", "", 16)
         command(view, "Match Crop in Compare", "", 34)
         command(view, "Toggle Clean Preview", "", 5)
+        command(view, "Film Settings", "", 35)
         view.addItem(
             withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"
         ).keyEquivalentModifierMask = [.control, .command]

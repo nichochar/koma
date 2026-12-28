@@ -3,7 +3,7 @@
   "tools": [
     {
       "name": "iris_state",
-      "description": "Read the open shoot, selected photo, format, output filename, pixel crop, tones, revision, review note, compare view, undo and save status. No image.",
+      "description": "Read the open shoot, selected photo, format, output filename, pixel crop, tones, revision, review note, compare view, undo and save status. For Fujifilm JPEG and RAF files, film reports the in-camera look, its settings and the closest known recipe. No image.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -18,7 +18,7 @@
     },
     {
       "name": "iris_list",
-      "description": "List filenames, draft status and known review notes in the current shoot. One-based start. No images.",
+      "description": "List filenames, draft status, Fujifilm looks and known review notes in the current shoot. One-based start. No images.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -487,7 +487,7 @@
     },
     {
       "name": "iris_view",
-      "description": "Select Crop, Adjust, Compare or Grid. Compare the whole edit or match framing to isolate light and color. Filter picks in Grid. Set guides, focus, detail or palette.",
+      "description": "Select Crop, Adjust, Compare or Grid. Compare the whole edit or match framing to isolate light and color. Filter picks or a film look in Grid. Set guides, focus, detail or palette.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -507,6 +507,10 @@
           "picks_only": {
             "type": "boolean",
             "description": "Filter Grid to starred photos. Check picks_only in the reply. While picks load or if none exist Koma shows All."
+          },
+          "film": {
+            "type": "string",
+            "description": "Filter Grid to one Fujifilm look, spelled as in the look field from iris_list. Use all to clear. Check film_filter in the reply."
           },
           "panel": {
             "type": "string",
