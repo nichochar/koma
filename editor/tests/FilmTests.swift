@@ -45,7 +45,11 @@ enum FilmTests {
 
     static func run(in folder: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let urls = (1...4).map { folder.appendingPathComponent("DSCF000\($0).JPG") }
+        // Draft refuses symlinks, and macOS temporary folders sit behind /var.
+        let path = realpath(folder.path, nil)!
+        defer { free(path) }
+        let root = URL(fileURLWithPath: String(cString: path))
+        let urls = (1...4).map { root.appendingPathComponent("DSCF000\($0).JPG") }
         try fixture(urls[0])
         try fixture(urls[1], sharpness: 0x82)
         try fixture(urls[2], film: 0x700)
@@ -71,7 +75,7 @@ enum FilmTests {
         precondition(!saved.lossless && FilmLook(urls[1])?.title == near.title)
 
         let editor = Editor(frame: NSRect(x: 0, y: 0, width: 940, height: 640))
-        editor.open(folder)
+        editor.open(root)
         EditorTests.wait("Film shoot") { editor.preview != nil && !editor.loadingLooks }
         precondition(editor.looks.count == 3 && editor.canUse(35))
         let window = editor.makeWindow()
