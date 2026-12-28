@@ -375,7 +375,7 @@ private func chart(_ data: [Double], _ rect: CGRect) {
 private func guides(_ r: CGRect, _ grid: Int32, small: Bool = false, selected: Bool = false) {
     let parts: [Double]
     switch grid {
-    case 0: parts = [1 / 3, 2 / 3]
+    case 0: parts = [1.0 / 3, 2.0 / 3]
     case 1: parts = [0.382, 0.618]
     case 2:
         let n = small ? 5 : 8
