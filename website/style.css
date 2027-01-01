@@ -127,18 +127,20 @@ h1 em, h2 em { font-weight: inherit }
 .outline i:nth-child(3) { transform: rotate(270deg); top: auto; bottom: -2px }
 .outline i:nth-child(4) { transform: rotate(180deg); inset: auto -2px -2px auto }
 .modes {
+  --inset: 3px;
+  --button-radius: 7px;
   display: flex;
-  gap: 2px;
+  gap: var(--inset);
   background: #202320f5;
-  padding: 3px;
-  border-radius: 10px;
+  padding: var(--inset);
+  border-radius: calc(var(--button-radius) + var(--inset));
   color: #dfdfd9;
 }
 .modes button {
   font-size: 14px;
   line-height: 1.5;
   letter-spacing: -.015em;
-  border-radius: 7px;
+  border-radius: var(--button-radius);
   padding: 6px 16px;
 }
 .modes button:hover { background: #ffffff14; color: white }
@@ -236,7 +238,7 @@ figcaption p { font: italic 400 clamp(20px, 1.72vw, 27px)/1.2 var(--serif); lett
 }
 #editor, #tools button { scroll-margin-top: var(--gutter) }
 .tools-row { gap: 18px; justify-content: space-between; margin-bottom: 28px }
-.tools-row .modes { flex: none; white-space: nowrap; background: #0c1511; padding: 4px }
+.tools-row .modes { --inset: 4px; flex: none; white-space: nowrap; background: #0c1511 }
 .tools-row button {
   display: flex;
   align-items: center;
@@ -378,7 +380,7 @@ kbd {
   .sign { font-size: 22vw }
 }
 @media (prefers-reduced-motion: no-preference) {
-  html:focus-within { scroll-behavior: smooth }
+  html { scroll-behavior: smooth }
 }
 @media (prefers-reduced-motion: reduce) {
   .download .arrow { transition: none }
