@@ -1,21 +1,22 @@
 <p align="center"><img src="docs/assets/koma.png" width="106" alt=""></p>
 <h1 align="center">Koma</h1>
-<p align="center"><strong>An agent-first photo editor for Mac.</strong><br>Give your agent the first pass. See every crop, read why it works, and finish it by hand.</p>
+<p align="center"><strong>An agent-first photo editor for Mac.</strong><br>Ask AI for a new crop or let your agent edit a folder. You choose what to save.</p>
 
 <p align="center">
   <a href="https://getkoma.pages.dev/download/latest/Koma-macOS-arm64.zip"><strong>Download Koma for Mac</strong></a> ·
   <a href="https://getkoma.pages.dev/">Try the demo</a> ·
+  <a href="#ask-ai-in-compare">Ask AI</a> ·
   <a href="#connect-your-agent">Connect an agent</a> ·
   <a href="skills/koma-review/SKILL.md">Review skill</a> ·
   <a href="#build-from-source">Build from source</a>
   <br><sub>Apple silicon · macOS 15 or later · MIT</sub>
 </p>
 
-![Koma comparing an Icelandic lighthouse photo with a tighter crop. The original shows the crop outline. The draft includes a star and a note about the road.](docs/assets/koma-compare.jpg)
+![Koma comparing the original lighthouse photo with a tighter, warmer second version. The shortcut row is visible below the filmstrip.](docs/assets/koma-compare.jpg)
 
 > “Look through this folder. Crop each photo individually, star your favorites, and tell me what you changed. Leave everything as drafts.”
 
-Koma lets you say that to a vision-capable agent and watch the edits appear in a native Mac window. The agent sees contact sheets, tries crops, checks the results and leaves a note on each edit. You share the same sliders, drafts and undo history. Grab a corner yourself or ask for a little more sky.
+Your agent can review contact sheets, try crops, adjust light and color, and leave a note on each edit. Open Compare to see the original beside the draft. You can move a slider yourself or ask for another version.
 
 I built Koma for the gap between getting JPEGs off my camera and syncing them. I wanted to fix a few frames, keep the filenames and move on. There's no catalog to import into or export folder to sort through.
 
@@ -24,11 +25,25 @@ I built Koma for the gap between getting JPEGs off my camera and syncing them. I
 1. **[Download the Mac ZIP](https://getkoma.pages.dev/download/latest/Koma-macOS-arm64.zip)**, unzip it and drag **Koma.app** to **Applications**.
 2. Open Koma. The public build is ad-hoc signed and **hasn't been notarized by Apple**. If macOS blocks it, first verify the download against the [release checksums](https://github.com/nichochar/koma/releases/latest/download/SHA256SUMS). If you trust it, follow [Apple's Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. You can also [build locally](#build-from-source).
 3. Press **⌘O** and choose a folder of photos. Opening a single photo also makes its neighbors in that folder available. Start with a copy of a small shoot.
-4. **[Connect an agent](#connect-your-agent)** or press **C** and drag a crop yourself. Koma works offline for manual editing.
+4. **[Ask AI about one photo](#ask-ai-in-compare)**, **[connect an agent](#connect-your-agent)** for the whole folder, or press **C** to crop by hand. Manual editing works offline.
 
 Starting with version 1.6, Koma checks GitHub for signed updates and asks before installing. Use **Koma → Check for Updates…** to check now or **Koma → Automatically Check for Updates** to turn off automatic checks. If you have 1.5 or earlier, download the current app once.
 
 ![Open a folder, ask your agent, compare drafts, save the edits.](docs/assets/workflow.svg)
+
+## Ask AI in Compare
+
+Press <kbd>V</kbd> for Compare, then <kbd>A</kbd> for Ask AI.
+
+> Crop closer to the lighthouse, but keep the bend in the road. Make it a little warmer.
+
+![Ask AI open on the wider lighthouse crop, with the request typed into the prompt.](docs/assets/koma-ask.jpg)
+
+Press <kbd>Return</kbd> to send. Each new edit gets its own version. Switch between them with <kbd>[</kbd> and <kbd>]</kbd>, then press <kbd>⌘S</kbd> to save the one you like.
+
+Toggle the shortcut row with <kbd>?</kbd>. It stays visible while you work, and Koma remembers your choice.
+
+Ask AI needs a signed-in [Codex CLI](https://developers.openai.com/codex/cli/). It sends your prompt, two previews and edit context to Codex. You can skip the MCP setup below for single photos. [How requests and versions work](editor/Automation.md#ask-ai-in-compare)
 
 ## Connect your agent
 
@@ -59,11 +74,10 @@ Start a fresh chat with Koma open. Try **“Use $koma-review on this folder. Kee
 
 | I want to… | In Koma |
 | --- | --- |
-| See keyboard shortcuts | Press **?** to toggle the shortcut row. Koma remembers your choice. |
+| Work through a folder | **←** and **→** browse photos. **Return** saves the current edit and advances, or skips an unchanged photo. |
 | Review the whole shoot | **G** opens Grid from any view. Choose **Picks** to see the stars. Click a photo to compare it. |
 | Review light and color | **V** opens Compare. If the framing also changed, **M** matches the crop on both sides. |
-| Try a different edit | In Compare, press **A** and ask “What if we tried a vertical crop?” Press **Return** to send. |
-| Switch versions | **[** and **]** in Compare. **⇧⌘J** opens Versions for manual copies too. |
+| Try a different edit | In Compare, **A** opens [Ask AI](#ask-ai-in-compare). **⇧⌘J** opens Versions to duplicate an edit by hand. |
 | Cull a shot | In Compare, press **Delete**. Check the listed files. **Return** moves the group to Trash. **Esc** cancels. |
 | See exactly what was cut | Toggle **O** in Compare or hold **Space** for the original. |
 | Refine a draft | **C** to crop, **⇧G** to cycle guides, **H** to trace a horizon, **E** for light and color. |
@@ -71,8 +85,6 @@ Start a fresh chat with Koma open. Try **“Use $koma-review on this folder. Kee
 | Undo the last edit on this photo | **⌘Z** works for your edits and the agent's. |
 | Keep one or all | **⌘S** saves the current draft. **⇧⌘S** reviews all pending edits, including unstarred and manual drafts. |
 | Get the camera file back | **R** asks for confirmation before restoring the original. |
-
-**Ask AI** uses a signed-in [Codex CLI](https://developers.openai.com/codex/cli/). Sending a request shares your prompt, edit context and two small previews with Codex. An edit opens as another version of the photo. [How requests and versions work](editor/Automation.md#ask-ai-in-compare)
 
 ![Koma cropping a puffin with the rest of the photo dimmed and golden ratio guides visible.](docs/assets/koma-crop.jpg)
 
@@ -115,7 +127,8 @@ Keep `.originals` with the shoot. It also holds edit settings and saved notes. K
 | --- | --- |
 | Mac | Apple silicon (M1 or newer), macOS 15 Sequoia or later. |
 | Photos | A writable local APFS folder with room for the edits and originals. Koma reads one level. |
-| Agents | A vision-capable MCP client. The native Blood server is bundled with Koma. No Python or developer tools required to use the app. |
+| Ask AI | A signed-in Codex CLI with image input. |
+| Folder review | A vision-capable MCP client. The native Blood server is bundled with Koma. |
 | Optional lossless crops | [Homebrew jpeg-turbo](https://formulae.brew.sh/formula/jpeg-turbo) via `brew install jpeg-turbo`. Koma looks for `/opt/homebrew/bin/jpegtran`. |
 
 Eligible upright, unrotated JPEG crops can snap to JPEG block boundaries for a lossless save. Without `jpegtran`, or for rotation, tone changes and incompatible files, Koma writes a quality-98 JPEG. File sizes can change. The status bar shows the planned save method and output dimensions.

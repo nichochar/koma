@@ -16,11 +16,15 @@
 [hidden] { display: none !important }
 body, h1, h2, p, figure, ul { margin: 0 }
 body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
   color: var(--ink);
   background: var(--paper);
   font: 400 16px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
+footer { margin-top: auto }
 a { color: inherit; text-underline-offset: 4px }
 button { padding: 0; border: none; color: inherit; background: none; cursor: pointer; font: inherit }
 :focus-visible { outline: 3px solid #1b87a3; outline-offset: 4px }
@@ -81,8 +85,9 @@ h1 em { font-weight: inherit }
 .download .arrow { transition: transform .16s ease-out }
 .download:hover .arrow { transform: translateY(2px) }
 .fine { font-size: 13px; color: var(--muted); gap: 15px; margin-top: 14px; letter-spacing: -.015em }
-.fine a { padding-block: 3px; text-decoration-color: #9d9f97 }
-.fine a:hover { color: var(--ink); text-decoration-color: currentColor }
+.fine a { padding-block: 3px }
+.intro a:not(.download) { text-decoration-color: #9d9f97 }
+.intro a:not(.download):hover { color: var(--ink); text-decoration-color: currentColor }
 
 /* Use a fixed stage. The overlay is sized to the image inside it. */
 .demo { min-width: 0 }
@@ -210,10 +215,24 @@ footer { background: var(--ink); color: var(--paper) }
 
 /* Secondary pages keep help and reference material out of the demo. */
 .preview, .setup { padding-block: clamp(40px, 5vw, 80px) }
+kbd {
+  display: inline-block;
+  min-width: 1.7em;
+  padding: 0 .36em;
+  font: 500 .84em/1.5 Inter, sans-serif;
+  text-align: center;
+  letter-spacing: normal;
+  color: var(--ink);
+  background: #fffefb;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  box-shadow: 0 1px 0 var(--line);
+}
 .tools-row { gap: 18px; justify-content: space-between; margin-bottom: 22px }
-.tools-row p { color: var(--muted); letter-spacing: -.018em }
+.tools-row .modes { flex: none; white-space: nowrap }
+.tools-row p { color: var(--muted); letter-spacing: -.018em; text-wrap: pretty }
 .screen { display: block; cursor: zoom-in }
-.screen img { width: 100%; height: auto; border-radius: 14px; box-shadow: 0 8px 22px #17212121 }
+.screen img { width: 100%; height: auto; border-radius: 2% / 3.07%; box-shadow: 0 8px 22px #17212121 }
 .preview .download { margin: 48px auto 0 }
 .setup { max-width: 760px }
 .setup h1 { font-size: clamp(54px, 6.4vw, 94px); margin-bottom: 32px }
@@ -225,7 +244,7 @@ footer { background: var(--ink); color: var(--paper) }
 .code button { min-height: 42px; min-width: 5em; font-size: 14px; background: #ffffff12; border-radius: 6px; color: var(--pollen) }
 .code button:hover { background: #ffffff24 }
 .related { flex-wrap: wrap; gap: 14px 30px }
-#install { margin-top: 48px; border-top: 1px solid var(--line); padding-top: 48px }
+.setup > h2, #install { margin-top: 48px; border-top: 1px solid var(--line); padding-top: 48px }
 #install .download { margin-top: 32px }
 @media (max-width: 1080px) {
   .intro > p { margin-block: 20px 26px }
@@ -276,8 +295,10 @@ footer { background: var(--ink); color: var(--paper) }
   .sign::after { border-bottom-width: 2px; border-right-width: 2px }
   .footlinks { padding-block: 15px 22px; gap: 13px; font-size: 12px }
   .related { font-size: 14px }
-  .tools-row p { min-height: 3em }
-  .screen img { border-radius: 7px }
+  .tools-row { gap: 14px; margin-bottom: 16px }
+  .tools-row p { font-size: 15px; min-height: 3.5em }
+  .tools-row .modes { width: 100% }
+  .tools-row .modes button { flex: auto; padding-inline: 5px; min-height: 38px }
   .code { flex-wrap: wrap; padding: 16px }
 }
 @media (max-width: 410px) {

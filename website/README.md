@@ -2,7 +2,7 @@
 
 [The live site](https://getkoma.pages.dev/) runs on Cloudflare Pages. Only paths under `/download/` invoke the Worker. The R2 bucket stays private.
 
-Keep the [homepage](index.html) focused on a single example and the download. The [app preview](preview.html) holds the four editor screenshots. The [setup page](setup.html) holds agent configuration, the review skill and first-open help. The homepage speed figure rounds the [1.5.0 median crop redraw](../editor/Performance.md#koma-150) to milliseconds. It measures offscreen drawing only.
+Keep the [homepage](index.html) focused on a single example and the download. The [app preview](preview.html) shows the four workspaces and [Ask AI](https://getkoma.pages.dev/preview#ask). The [setup page](setup.html) covers Ask AI, folder review over MCP, the review skill and first-open help. The homepage speed figure rounds the [1.5.0 median crop redraw](../editor/Performance.md#koma-150) to milliseconds. It measures offscreen drawing only.
 
 ## Preview
 
@@ -31,6 +31,6 @@ website/build.sh
 npx wrangler@4 pages deploy --project-name getkoma --branch main
 ```
 
-After deployment, check the `X-Koma-Version` header on [the download](https://getkoma.pages.dev/download/latest/Koma-macOS-arm64.zip) and compare both ZIPs with the checksums for that tag on GitHub. Screenshot cache keys in `site.js` only need changing when the screenshots change.
+After deployment, check the `X-Koma-Version` header on [the download](https://getkoma.pages.dev/download/latest/Koma-macOS-arm64.zip) and compare both ZIPs with the checksums for that tag on GitHub. When screenshots change, update the image cache keys in the HTML and `site.js`.
 
 Forks should use their own project and bucket names in [wrangler.jsonc](../wrangler.jsonc). See [Pages configuration](https://developers.cloudflare.com/pages/functions/wrangler-configuration/) and the [R2 Workers API](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/).

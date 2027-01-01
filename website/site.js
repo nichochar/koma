@@ -14,6 +14,7 @@ function choices(group, update) {
     })
   }
   group.hidden = false
+  return buttons
 }
 
 function demo() {
@@ -63,19 +64,33 @@ function demo() {
 }
 
 function preview() {
-  const panels = {
-    compare: ['Koma comparing a lighthouse photo with the edited image', 'Compare every edit with the original.'],
-    crop: ['Puffin with golden ratio crop guides in Koma', 'Drag the corners to refine a crop.'],
-    adjust: ['Sea stack next to a histogram and six sliders', 'Adjust the light and color.'],
-    grid: ['Twelve photos with two starred picks', 'Show just your picks.']
+  const tools = $('#tools')
+  const screenshot = $('#screenshot')
+  const descriptions = {
+    compare: screenshot.alt,
+    ask: 'Ask AI on the first version. “Crop closer to the lighthouse, but keep the bend in the road. Make it a little warmer.”',
+    crop: 'A puffin with golden ratio guides and both feet inside the crop.',
+    adjust: 'A sea stack at dusk beside a histogram and six light and color controls.',
+    grid: 'Twelve North Atlantic photos with the lighthouse and puffin starred.'
   }
-  choices($('#tools'), (_, {tool}) => {
-    const path = '/assets/koma-' + tool + '.jpg?v=1.5.0'
-    $('#screenshot').src = path
+  const buttons = choices(tools, (_, {tool}) => {
+    const path = '/assets/koma-' + tool + '.jpg?v=1.7.0'
+    for (const caption of $('#description').children) caption.hidden = caption.dataset.caption !== tool
+    screenshot.alt = descriptions[tool]
+    screenshot.src = path
     $('.screen').href = path
-    $('#screenshot').alt = panels[tool][0]
-    $('#description').textContent = panels[tool][1]
+    if (location.hash !== '#' + tool) history.replaceState(null, '', '#' + tool)
   })
+  // Keep single-letter shortcuts local to the focused screenshot picker.
+  tools.addEventListener('keydown', event => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return
+    const target = buttons.find(b => b.getAttribute('aria-keyshortcuts') === event.key.toUpperCase())
+    if (!target) return
+    event.preventDefault()
+    target.focus()
+    target.click()
+  })
+  buttons.find(b => '#' + b.dataset.tool === location.hash)?.click()
 }
 
 function copyCommand(button) {
