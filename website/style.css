@@ -166,8 +166,9 @@ figcaption p { font: italic 400 clamp(20px, 1.72vw, 27px)/1.2 var(--serif); lett
 .examples button[aria-pressed=true] { box-shadow: inset 0 0 0 1.5px var(--ink) }
 .examples button:hover { background: #19201d27 }
 .facts {
-  display: flex;
-  justify-content: space-around;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  justify-items: center;
   gap: 12px;
   list-style: none;
   border-top: 1px solid var(--line);
@@ -236,16 +237,20 @@ kbd {
 .preview .download { margin: 48px auto 0 }
 .setup { max-width: 760px }
 .setup h1 { font-size: clamp(54px, 6.4vw, 94px); margin-bottom: 32px }
-.setup h2 { font-size: clamp(38px, 4.3vw, 62px); letter-spacing: -.045em }
-.setup p { margin-block: 22px; font-size: 18px; color: var(--muted); letter-spacing: -.014em; text-wrap: pretty }
-.setup p.privacy { font-size: 15px }
-.code { padding: 16px 22px; border-radius: 12px; background: var(--ink); color: var(--paper); gap: 16px; justify-content: space-between }
-.code code { overflow-wrap: anywhere; min-width: 0; font: 14px/1.6 ui-monospace, monospace }
-.code button { min-height: 42px; min-width: 5em; font-size: 14px; background: #ffffff12; border-radius: 6px; color: var(--pollen) }
+.steps { padding-left: 1.25em; margin: 0; font: 400 clamp(26px, 3vw, 36px)/1.1 var(--serif) }
+.steps li::marker { color: var(--muted); font-style: italic }
+.steps li + li { margin-top: 36px }
+.steps h2 { font: inherit; letter-spacing: -.04em; text-wrap: balance }
+.steps h2 a { text-decoration-thickness: 1px; text-decoration-color: #9d9f97 }
+.steps h2 a:hover { text-decoration-color: currentColor }
+.steps p { margin-top: 10px; font: 400 17px/1.5 Inter, sans-serif; color: var(--muted); letter-spacing: -.014em; text-wrap: pretty }
+.steps blockquote { margin: 12px 0 0; font: italic 400 clamp(22px, 2.2vw, 28px)/1.2 var(--serif); letter-spacing: -.015em; text-wrap: balance }
+.code { margin-top: 16px; padding: 14px 18px; border-radius: 12px; background: var(--ink); color: var(--paper); gap: 14px; justify-content: space-between }
+.code code { overflow-wrap: anywhere; min-width: 0; font: 13px/1.6 ui-monospace, monospace }
+.code button { min-height: 42px; min-width: 5em; font: 14px/1.5 Inter, sans-serif; background: #ffffff12; border-radius: 6px; color: var(--pollen) }
 .code button:hover { background: #ffffff24 }
-.related { flex-wrap: wrap; gap: 14px 30px }
-.setup > h2, #install { margin-top: 48px; border-top: 1px solid var(--line); padding-top: 48px }
-#install .download { margin-top: 32px }
+.related { flex-wrap: wrap; gap: 12px 24px; margin-top: 36px; padding-top: 22px; border-top: 1px solid var(--line); font-size: 15px }
+#install .download { margin-top: 36px }
 @media (max-width: 1080px) {
   .intro > p { margin-block: 20px 26px }
   .download { font-size: 17px; padding: 17px 24px }
@@ -263,15 +268,14 @@ kbd {
   h1 { font-size: clamp(59px, 14.7vw, 90px) }
   .intro > p { max-width: 23em }
   .intro { margin-bottom: 36px }
-  .facts { font-size: 14px; padding-block: 20px; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px }
-  .facts a, .facts li { gap: 8px }
   .facts svg { width: 20px }
   .exit { margin-left: -4px }
   .footlinks { gap: 16px; font-size: 13px }
   .footlinks .up { font-size: 18px; padding: 2px; width: 36px }
-  .setup p { font-size: 17px }
 }
 @media (max-width: 930px) {
+  .facts { grid-template-columns: 1fr; justify-items: start; gap: 0; padding-block: 20px }
+  .facts li, .facts a { min-height: 44px; gap: 14px; font-size: 16px }
   .stage { border-radius: 10px }
   .modes button { font-size: 13px; padding: 8px 12px }
   .demo-controls { gap: 10px }
@@ -286,8 +290,6 @@ kbd {
   figcaption { min-height: 2.9em }
 }
 @media (max-width: 690px) {
-  .facts { flex-direction: column; gap: 0 }
-  .facts li, .facts a { min-height: 44px; gap: 14px; font-size: 16px }
   .landscape { padding-top: 10vw; background-position: center, center, center 44% }
   .sign { font-size: 23vw; padding-block: .24em; margin-bottom: 10vw }
   .sign::before, .sign::after { border-width: 0 }
@@ -295,11 +297,12 @@ kbd {
   .sign::after { border-bottom-width: 2px; border-right-width: 2px }
   .footlinks { padding-block: 15px 22px; gap: 13px; font-size: 12px }
   .related { font-size: 14px }
+  .steps p { font-size: 16px }
   .tools-row { gap: 14px; margin-bottom: 16px }
   .tools-row p { font-size: 15px; min-height: 3.5em }
   .tools-row .modes { width: 100% }
   .tools-row .modes button { flex: auto; padding-inline: 5px; min-height: 38px }
-  .code { flex-wrap: wrap; padding: 16px }
+  .code { flex-wrap: wrap; padding: 16px; margin-left: -1.25em }
 }
 @media (max-width: 410px) {
   nav { font-size: 13px; gap: 14px }

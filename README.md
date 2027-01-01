@@ -7,7 +7,7 @@
   <a href="https://getkoma.pages.dev/">Try the demo</a> ·
   <a href="#ask-ai-in-compare">Ask AI</a> ·
   <a href="#connect-your-agent">Connect an agent</a> ·
-  <a href="skills/koma-review/SKILL.md">Review skill</a> ·
+  <a href="skills/koma-review/">Review skill</a> ·
   <a href="#build-from-source">Build from source</a>
   <br><sub>Apple silicon · macOS 15 or later · MIT</sub>
 </p>
@@ -43,21 +43,25 @@ Press <kbd>Return</kbd> to send. Each new edit gets its own version. Switch betw
 
 Toggle the shortcut row with <kbd>?</kbd>. It stays visible while you work, and Koma remembers your choice.
 
-Ask AI needs a signed-in [Codex CLI](https://developers.openai.com/codex/cli/). It sends your prompt, two previews and edit context to Codex. You can skip the MCP setup below for single photos. [How requests and versions work](editor/Automation.md#ask-ai-in-compare)
+Ask AI uses the signed-in [Codex CLI](https://developers.openai.com/codex/cli/) directly. It sends your prompt, two previews and edit context to Codex. You can skip MCP setup when using Ask AI inside Koma. [How requests and versions work](editor/Automation.md#ask-ai-in-compare)
 
 ## Connect your agent
 
-Koma ships a local [Model Context Protocol](editor/Automation.md) server. Your agent supplies the vision model. It can do the entire photo workflow through **12 tools**, from the first contact sheet through crop, straighten, light and color, picks, comparison, undo, save and restore. You choose the folder and the agent's access level in Koma.
+Koma includes a local [Model Context Protocol (MCP) server](editor/Automation.md). Its **12 tools** let your agent review contact sheets, crop photos, adjust light and color, create versions, save and restore. You choose the folder and the agent’s access level.
 
-**For Codex**, with the app in Applications, run this once in Terminal.
+**1. Sign in to the [Codex CLI](https://developers.openai.com/codex/cli/).** With Koma in Applications, run this once in Terminal to connect its built-in server.
 
 ```sh
 codex mcp add koma -- /Applications/Koma.app/Contents/MacOS/koma-mcp mcp
 ```
 
-**For other MCP clients**, use **Agents → Connect an Agent… → Copy MCP command**. Choose a client that can show the model image results. The [agent guide](editor/Automation.md#connect-a-client) includes configuration, CLI examples and the full `iris_` tool reference.
+**2. Ask your agent to use Koma.** Open a folder in Koma and start a new Codex chat.
 
-**Add the optional [Koma Review skill](skills/koma-review/SKILL.md)** to teach Codex how to frame a sequence, check each result and leave useful notes. [Download the skill ZIP](https://getkoma.pages.dev/download/latest/koma-review.zip) and put the unzipped `koma-review` folder in `~/.agents/skills/`. Or run this from the source checkout for a first install.
+> Use Koma to crop these photos and show me your favorites in Compare.
+
+**For other MCP clients**, use **Agents → Connect an Agent… → Copy MCP command**. Choose a client that supports image results. The [agent guide](editor/Automation.md#connect-a-client) covers configuration and the full `iris_` tool reference.
+
+**The optional [Koma Review skill](skills/koma-review/)** teaches Codex how to frame a sequence, check each result and leave useful notes. To install it from a source checkout, run
 
 ```sh
 mkdir -p ~/.agents/skills
