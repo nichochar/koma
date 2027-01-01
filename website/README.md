@@ -2,7 +2,7 @@
 
 [The live site](https://getkoma.pages.dev/) runs on Cloudflare Pages. Only paths under `/download/` invoke the Worker. The R2 bucket stays private.
 
-Keep the [homepage](index.html) focused on a single example and the download. The [app preview](preview.html) shows the four workspaces and [Ask AI](https://getkoma.pages.dev/preview#ask). The [setup page](setup.html) explains when to connect the bundled MCP server and links to the [review skill](../skills/koma-review/). Keep [first-open help](../README.md#get-started) in the README. The performance link points to [local editor benchmarks](../editor/Performance.md#koma-150), which exclude model time.
+The [homepage](index.html) takes visitors from a crop example to the [app preview](https://getkoma.pages.dev/#preview) and [agent setup](https://getkoma.pages.dev/#setup). Link directly to individual views such as [Ask AI](https://getkoma.pages.dev/#ask). The build preserves older links to `/preview` and `/setup` and adds the [shared footer](footer.html) to the homepage and 404. Keep [first-open help](../README.md#get-started) in the README. The performance link points to [local editor benchmarks](../editor/Performance.md#koma-150), which exclude model time.
 
 ## Preview
 

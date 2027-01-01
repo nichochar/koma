@@ -13,6 +13,6 @@ The screenshots and interactive examples show Koma editing a sample folder calle
 9. [Jean Carlo Emer](https://unsplash.com/photos/white-church-with-red-roof-in-a-rural-landscape-DwkgQvGF6Ys/)
 10. [Bernd 📷 Dittrich](https://unsplash.com/photos/an-aerial-view-of-a-beach-and-ocean-U6h1HtAox4I)
 11. [Job Savelsberg](https://unsplash.com/photos/a-beach-with-waves-crashing-on-it-3AztZicWH_4)
-12. [K. K.](https://unsplash.com/photos/dark-basalt-columns-rise-above-a-turbulent-river-6qC-0suU_0s)
+12. [K. K.](https://unsplash.com/photos/dark-basalt-columns-rise-above-a-turbulent-river-6qC-0suU_0s) — basalt columns, also used in the website footer.
 
 The two workflow diagrams use lettering from [Kalam](https://github.com/google/fonts/tree/main/ofl/kalam), by Indian Type Foundry.

@@ -1,9 +1,3 @@
-// Preserve links to sections of the original single-page site.
-if (location.pathname === '/') {
-  if (location.hash === '#setup') location.replace('/setup')
-  if (location.hash === '#editor') location.replace('/preview')
-}
-
 const $ = selector => document.querySelector(selector)
 function choices(group, update) {
   const buttons = [...group.querySelectorAll('button')]
@@ -90,7 +84,11 @@ function preview() {
     target.focus()
     target.click()
   })
-  buttons.find(b => '#' + b.dataset.tool === location.hash)?.click()
+  function showLinkedView() {
+    buttons.find(b => '#' + b.id === location.hash)?.click()
+  }
+  window.addEventListener('hashchange', showLinkedView)
+  showLinkedView()
 }
 
 function copyCommand(button) {
@@ -118,6 +116,6 @@ function copyCommand(button) {
   }
 }
 
-if ($('#proof')) demo()
-if ($('#tools')) preview()
-if ($('#copy')) copyCommand($('#copy'))
+demo()
+preview()
+copyCommand($('#copy'))

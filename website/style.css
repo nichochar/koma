@@ -14,7 +14,7 @@
 }
 * { box-sizing: border-box }
 [hidden] { display: none !important }
-body, h1, h2, p, figure, ul { margin: 0 }
+body, h1, h2, h3, p, figure, ul { margin: 0 }
 body {
   display: flex;
   flex-direction: column;
@@ -59,7 +59,7 @@ nav a:hover, nav a[aria-current], .facts a:hover { text-decoration: underline }
 }
 h1, h2 { font-family: var(--serif); font-weight: 400; letter-spacing: -.06em; line-height: .96 }
 h1 { font-size: clamp(58px, 7.05vw, 112px) }
-h1 em { font-weight: inherit }
+h1 em, h2 em { font-weight: inherit }
 .intro > p {
   font-size: clamp(17px, 1.47vw, 22px);
   letter-spacing: -.023em;
@@ -180,15 +180,28 @@ figcaption p { font: italic 400 clamp(20px, 1.72vw, 27px)/1.2 var(--serif); lett
 .facts svg { width: 23px; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; fill: none }
 .exit { margin-left: -6px; color: var(--muted) }
 
-/* A cropped landscape doubles as the closing wordmark. */
-footer { background: var(--ink); color: var(--paper) }
+/* Keep the basalt behind the crop marks and give the links a dark edge. */
 .landscape {
-  background:
-    linear-gradient(to top, #091316f2 0%, #091316c9 12%, transparent 52%),
-    linear-gradient(95deg, #0b191e99 0%, #0b191e6b 47%, #0b191e12 80%),
-    url("/assets/koma-rocks-before.jpg") center 29% / cover;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: var(--paper);
   background-color: var(--ink);
   padding-top: clamp(36px, 5vw, 80px);
+}
+.landscape > img, .landscape::before {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.landscape > img { z-index: -2; object-fit: cover; object-position: center 22% }
+.landscape::before {
+  content: "";
+  z-index: -1;
+  background:
+    linear-gradient(to top, #071314ef, #07131499 14%, transparent 49%),
+    linear-gradient(95deg, #09171c82, #0e222343 44%, transparent 78%);
 }
 .sign {
   font-size: min(20vw, 316px);
@@ -214,8 +227,33 @@ footer { background: var(--ink); color: var(--paper) }
 .footlinks .up { font-size: 21px; padding: 4px; text-align: center; width: 40px; border: 1px solid #fff6; border-radius: 50%; line-height: 30px }
 .up:hover { background: var(--paper); color: var(--ink); text-decoration: none }
 
-/* Secondary pages keep help and reference material out of the demo. */
-.preview, .setup { padding-block: clamp(40px, 5vw, 80px) }
+/* A dark surround separates the editor from the two paper sections. */
+.preview {
+  --gutter: clamp(36px, 4.5vw, 76px);
+  background: #18221e;
+  color: var(--paper);
+  padding-block: var(--gutter) calc(var(--gutter) * 1.2);
+}
+#editor, #tools button { scroll-margin-top: var(--gutter) }
+.tools-row { gap: 18px; justify-content: space-between; margin-bottom: 28px }
+.tools-row .modes { flex: none; white-space: nowrap; background: #0c1511; padding: 4px }
+.tools-row button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 15px;
+}
+.tools-row svg {
+  width: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.tools-row button[aria-pressed=true] { background: #333d35; color: var(--pollen) }
+.tools-row p { color: #e1e4db; letter-spacing: -.018em; text-wrap: pretty; font-size: 15px }
 kbd {
   display: inline-block;
   min-width: 1.7em;
@@ -223,43 +261,59 @@ kbd {
   font: 500 .84em/1.5 Inter, sans-serif;
   text-align: center;
   letter-spacing: normal;
-  color: var(--ink);
-  background: #fffefb;
-  border: 1px solid var(--line);
+  color: var(--paper);
+  background: #ffffff0d;
+  border: 1px solid #ffffff45;
   border-radius: 5px;
-  box-shadow: 0 1px 0 var(--line);
+  box-shadow: 0 1px 0 #ffffff45;
 }
-.tools-row { gap: 18px; justify-content: space-between; margin-bottom: 22px }
-.tools-row .modes { flex: none; white-space: nowrap }
-.tools-row p { color: var(--muted); letter-spacing: -.018em; text-wrap: pretty }
-.screen { display: block; cursor: zoom-in }
-.screen img { width: 100%; height: auto; border-radius: 2% / 3.07%; box-shadow: 0 8px 22px #17212121 }
-.preview .download { margin: 48px auto 0 }
-.setup { max-width: 760px }
-.setup h1 { font-size: clamp(54px, 6.4vw, 94px); margin-bottom: 32px }
+.screen { display: block; cursor: zoom-in; outline-color: var(--pollen) }
+.screen img {
+  width: 100%;
+  height: auto;
+  border-radius: 2% / 3.07%;
+  box-shadow: 0 0 0 1px #ffffff38, 0 20px 50px -10px #0008;
+}
+.setup, .missing { padding-block: clamp(56px, 7vw, 116px) }
+.missing h1 { margin-bottom: 32px }
+.setup {
+  display: grid;
+  grid-template-columns: 41% 55%;
+  grid-template-rows: auto 1fr;
+  justify-content: space-between;
+  align-items: start;
+  row-gap: 36px;
+}
+.setup h2 { font-size: clamp(54px, 6.4vw, 94px) }
+.instructions { grid-column: 2; grid-row: 1 / span 2; min-width: 0 }
 .steps { padding-left: 1.25em; margin: 0; font: 400 clamp(26px, 3vw, 36px)/1.1 var(--serif) }
 .steps li::marker { color: var(--muted); font-style: italic }
 .steps li + li { margin-top: 36px }
-.steps h2 { font: inherit; letter-spacing: -.04em; text-wrap: balance }
-.steps h2 a { text-decoration-thickness: 1px; text-decoration-color: #9d9f97 }
-.steps h2 a:hover { text-decoration-color: currentColor }
+.steps h3 { font: inherit; letter-spacing: -.04em; text-wrap: balance }
+.steps h3 a { text-decoration-thickness: 1px; text-decoration-color: #9d9f97 }
+.steps h3 a:hover { text-decoration-color: currentColor }
 .steps p { margin-top: 10px; font: 400 17px/1.5 Inter, sans-serif; color: var(--muted); letter-spacing: -.014em; text-wrap: pretty }
 .steps blockquote { margin: 12px 0 0; font: italic 400 clamp(22px, 2.2vw, 28px)/1.2 var(--serif); letter-spacing: -.015em; text-wrap: balance }
 .code { margin-top: 16px; padding: 14px 18px; border-radius: 12px; background: var(--ink); color: var(--paper); gap: 14px; justify-content: space-between }
-.code code { overflow-wrap: anywhere; min-width: 0; font: 13px/1.6 ui-monospace, monospace }
+.code code { overflow-wrap: anywhere; min-width: 0; font: 13px/1.6 ui-monospace, monospace; text-wrap: balance }
+.code code span { white-space: nowrap }
 .code button { min-height: 42px; min-width: 5em; font: 14px/1.5 Inter, sans-serif; background: #ffffff12; border-radius: 6px; color: var(--pollen) }
 .code button:hover { background: #ffffff24 }
 .related { flex-wrap: wrap; gap: 12px 24px; margin-top: 36px; padding-top: 22px; border-top: 1px solid var(--line); font-size: 15px }
-#install .download { margin-top: 36px }
+#install { scroll-margin-top: 48px }
+@media (max-width: 1190px) {
+  .tools-row { flex-direction: column; align-items: flex-start }
+}
 @media (max-width: 1080px) {
   .intro > p { margin-block: 20px 26px }
   .download { font-size: 17px; padding: 17px 24px }
   .modes button { padding: 6px 13px }
   .examples { gap: 4px }
-  .tools-row { flex-direction: column; align-items: flex-start }
 }
 @media (max-width: 800px) {
   .wrap { width: min(89%, 600px) }
+  /* Keep the bright water below the links on a narrow crop. */
+  .landscape > img { height: 122%; object-position: 45% 22% }
   header { padding-block: 15px }
   .brand { font-size: 24px; gap: 7px }
   .brand svg { width: 27px; height: 27px }
@@ -268,6 +322,10 @@ kbd {
   h1 { font-size: clamp(59px, 14.7vw, 90px) }
   .intro > p { max-width: 23em }
   .intro { margin-bottom: 36px }
+  .setup { display: flex; flex-direction: column }
+  .setup h2 { font-size: clamp(52px, 12vw, 74px); text-wrap: balance }
+  .setup br { display: none }
+  .instructions { width: 100% }
   .facts svg { width: 20px }
   .exit { margin-left: -4px }
   .footlinks { gap: 16px; font-size: 13px }
@@ -290,7 +348,7 @@ kbd {
   figcaption { min-height: 2.9em }
 }
 @media (max-width: 690px) {
-  .landscape { padding-top: 10vw; background-position: center, center, center 44% }
+  .landscape { padding-top: 10vw }
   .sign { font-size: 23vw; padding-block: .24em; margin-bottom: 10vw }
   .sign::before, .sign::after { border-width: 0 }
   .sign::before { border-left-width: 2px; border-top-width: 2px }
@@ -304,6 +362,10 @@ kbd {
   .tools-row .modes button { flex: auto; padding-inline: 5px; min-height: 38px }
   .code { flex-wrap: wrap; padding: 16px; margin-left: -1.25em }
 }
+@media (max-width: 540px) {
+  .tools-row .modes button { flex-direction: column; gap: 5px; font-size: 12px; padding: 7px 3px }
+  .tools-row svg { width: 17px }
+}
 @media (max-width: 410px) {
   nav { font-size: 13px; gap: 14px }
   .brand { font-size: 22px }
@@ -314,6 +376,9 @@ kbd {
   .footlinks .up { grid-column: 3; grid-row: 1/3 }
   .footlinks a:first-child { grid-column: 1/3 }
   .sign { font-size: 22vw }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:focus-within { scroll-behavior: smooth }
 }
 @media (prefers-reduced-motion: reduce) {
   .download .arrow { transition: none }
