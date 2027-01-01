@@ -43,7 +43,7 @@ def run(harness, helper, root, stack):
         return msg
 
     def call(name, error=None, image=False, **args):
-        msg = rpc("tools/call", {"name": "iris_" + name, "arguments": args})
+        msg = rpc("tools/call", {"name": "koma_" + name, "arguments": args})
         result = msg["result"]
         content = result["content"]
         state = json.loads(content[0]["text"])
@@ -68,13 +68,17 @@ def run(harness, helper, root, stack):
 
     init = rpc("initialize", {"protocolVersion": "2025-06-18"})["result"]
     assert init["protocolVersion"] == "2025-06-18" and "tools" in init["capabilities"]
+    assert init["serverInfo"]["name"] == "koma"
+    assert "iris_" not in init["instructions"]
     rpc("notifications/initialized", notify=True)
     assert rpc("ping")["result"] == {}
     tools = rpc("tools/list")["result"]["tools"]
-    assert len({t["name"] for t in tools}) == 12
+    names = "open state list contact_sheet batch select preview edit history view save restore".split()
+    assert sorted(t["name"] for t in tools) == sorted("koma_" + name for name in names)
+    assert "iris_" not in json.dumps(tools)
     assert all(t["inputSchema"]["additionalProperties"] is False for t in tools)
-    assert any(t["name"] == "iris_batch" for t in tools)
     assert rpc("tools/call", {"name": "other"})["error"]["code"] == -32602
+    assert rpc("tools/call", {"name": "iris_unknown"})["error"]["code"] == -32602
     call("state", error="closed")
     app = subprocess.Popen([harness, str(root), "--mixed"])
     stack.callback(stop, app)
@@ -90,6 +94,8 @@ def run(harness, helper, root, stack):
     state = call("state")
     assert state["ready"] and state["count"] == 4 and state["filename"] == shot.name, state
     rev = state["revision"]
+    legacy = rpc("tools/call", {"name": "iris_state"})["result"]
+    assert json.loads(legacy["content"][0]["text"])["revision"] == rev
     assert call("list", start=2, limit=2)["photos"][0]["index"] == 2
     first_sheet = call("contact_sheet", image=True)
     assert len(first_sheet["photos"]) == 4
@@ -156,7 +162,7 @@ def run(harness, helper, root, stack):
     assert applied["draft"] == estimate["proposal"] and applied["unsaved"] and applied["can_undo"]
     assert applied["review"] == note
     assert applied["draft"]["crop_pixels"] == [120, 120, 960, 560], applied
-    call("edit", revision=rev, angle=1, error="stale")
+    assert "koma_state" in call("edit", revision=rev, angle=1, error="stale")["error"]
     back = call("history", revision=applied["revision"], direction="undo")
     assert not back["unsaved"] and not back["can_undo"] and back["can_redo"]
     assert "review" not in back

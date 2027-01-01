@@ -57,11 +57,11 @@ enum FilmTests {
         defer { window.orderOut(nil) }
         let commands = AgentCommands(editor)
         var listed = Fields()
-        commands.handle(["tool": "iris_list", "arguments": Fields()]) { listed = $0 }
+        commands.handle(["tool": "koma_list", "arguments": Fields()]) { listed = $0 }
         let look = (listed["photos"] as! [Fields])[0]["look"] as! String
         precondition(look == "Forte Chrome" && listed["loading_looks"] as? Bool == true && editor.looks.isEmpty)
         var viewed = Fields()
-        commands.handle(["tool": "iris_view", "arguments": ["revision": listed["revision"]!, "view": "grid", "film": look] as Fields]) {
+        commands.handle(["tool": "koma_view", "arguments": ["revision": listed["revision"]!, "view": "grid", "film": look] as Fields]) {
             viewed = $0
         }
         let grid = editor.reviewGrid!
@@ -192,20 +192,20 @@ enum FilmTests {
             EditorTests.wait(tool) { result != nil }
             return result!
         }
-        let listed = call("iris_list", [:])
+        let listed = call("koma_list", [:])
         let rows = listed["photos"] as! [Fields]
         precondition(rows.map { $0["look"] as? String } == ["Reggie's Portra", "≈ Reggie's Portra", "Eterna", nil])
         let revision = listed["revision"] as! String
-        let filtered = call("iris_view", ["revision": revision, "view": "grid", "film": "Eterna"])
+        let filtered = call("koma_view", ["revision": revision, "view": "grid", "film": "Eterna"])
         precondition(filtered["film_filter"] as? String == "Eterna" && grid.film == "Eterna")
-        let missing = call("iris_view", ["revision": revision, "view": "grid", "film": "Velvia"])
+        let missing = call("koma_view", ["revision": revision, "view": "grid", "film": "Velvia"])
         precondition(missing["error"] != nil && grid.film == "Eterna")
-        let cleared = call("iris_view", ["revision": revision, "view": "grid", "film": "all"])
+        let cleared = call("koma_view", ["revision": revision, "view": "grid", "film": "all"])
         precondition(cleared["film_filter"] as? String == "all" && grid.film == nil)
         editor.setGrid(false)
         editor.select(1)
         EditorTests.wait("Film state") { editor.preview != nil }
-        let film = call("iris_state", [:])["film"] as? Fields
+        let film = call("koma_state", [:])["film"] as? Fields
         precondition(film?["recipe"] as? String == "Reggie's Portra")
         precondition((film?["differs"] as? [[String: String]])?.first?["photo"] == "-1")
         try checkLooksBeforeScan(root.appendingPathComponent("Unscanned"))

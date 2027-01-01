@@ -247,8 +247,9 @@ struct CompareTests {
             precondition(result!["error"] == nil, String(describing: result!["error"]))
             return result!
         }
-        let revision = call("iris_state")["revision"]!
-        _ = call("iris_edit", ["revision": revision, "saturation": -100, "reason": note.reason])
+        let revision = call("koma_state")["revision"]!
+        precondition(call("iris_state")["revision"] as? String == revision as? String)
+        _ = call("koma_edit", ["revision": revision, "saturation": -100, "reason": note.reason])
         ready()
         let mono = pane(original: false)
         precondition(!editor.hasCompareOutline && !editor.canMatchCrop)
@@ -279,7 +280,7 @@ struct CompareTests {
         ready()
         precondition(editor.hasCompareOutline && editor.canMatchCrop)
         let mixed = pane(original: false)
-        let matchedState = call("iris_view", ["revision": call("iris_state")["revision"]!,
+        let matchedState = call("koma_view", ["revision": call("koma_state")["revision"]!,
                                                "view": "compare", "match_crop": true])
         precondition(matchedState["match_crop"] as? Bool == true)
         let matched = pane(original: true)

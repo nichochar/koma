@@ -120,11 +120,13 @@ priv fn reply(server: Server, raw: str) -> str
         "ping" => success(id, "{}"),
         "initialize" => {
             let protocol = version(key(params, "protocolVersion"))
-            success(id, "{\"protocolVersion\":\"$protocol\",\"serverInfo\":{\"name\":\"iris\",\"title\":\"Koma\",\"version\":${quoted(server.app_version)}},\"capabilities\":{\"tools\":{\"listChanged\":false}},\"instructions\":${quoted(server.instructions)}}")
+            success(id, "{\"protocolVersion\":\"$protocol\",\"serverInfo\":{\"name\":\"koma\",\"title\":\"Koma\",\"version\":${quoted(server.app_version)}},\"capabilities\":{\"tools\":{\"listChanged\":false}},\"instructions\":${quoted(server.instructions)}}")
         },
         "tools/list" => success(id, "{\"tools\":${server.tools.encode()}}"),
         "tools/call" => {
-            let tool = key(params, "name")
+            // Accept cached pre-1.7.1 calls without advertising duplicate tools.
+            let name = key(params, "name")
+            let tool = if name.starts_with("iris_") { "koma_${name[5..]}" } else { name }
             let args = params.get("arguments") ?? std.json.object().finish()
             if !supports(server, tool) || !args.is_object() {
                 return fault(id, -32602, "Unknown tool or invalid arguments")
@@ -174,7 +176,7 @@ priv fn run() -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Pr
         if (try emit(server.tools.encode())) is .Err(_) { return 1 }
         return 0
     }
-    let tool = "iris_${args[0]}"
+    let tool = "koma_${args[0]}"
     if !supports(server, tool) { return 2 }
     let fields = if args.len() >= 2 { args[1].clone() } else { "{}" }
     let .Ok(v) = try std.json.Value.parse(fields) else { return 2 }

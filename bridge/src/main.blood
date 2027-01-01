@@ -81,7 +81,7 @@ priv fn exchange(path: str, app: str, tool: str, args: std.json.Value) -> str
             defer std.sys.Net.close_quiet(move sock)
             return receive(sock, uid, data) ?? ""
         }
-        if tool != "iris_open" || app.is_empty() { break }
+        if tool != "koma_open" || app.is_empty() { break }
         if attempt == 0 {
             let command = std.sys.command("/usr/bin/open")
             std.sys.arg(mut command, app)

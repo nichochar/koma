@@ -409,7 +409,7 @@ final class AgentCommands {
             return
         }
         guard ticket == editor.token else {
-            done(["error": "Selection changed. Read iris_state."])
+            done(["error": "Selection changed. Read koma_state."])
             return
         }
         if editor.preview == nil && editor.current != nil && editor.problem == nil && attempts > 0 {
@@ -451,14 +451,14 @@ final class AgentCommands {
         onRender({ try work().base64EncodedString() }) { result in
             guard self.enabled, self.stamp == revision else {
                 done([
-                    "error": "Access, selection or edits changed during rendering. Check iris_state before retrying."
+                    "error": "Access, selection or edits changed during rendering. Check koma_state before retrying."
                 ])
                 return
             }
             var out = fields
             switch result {
             case .success(let base64): out["image"] = base64
-            case .failure: out["error"] = "Could not generate a preview. Check iris_state before retrying."
+            case .failure: out["error"] = "Could not generate a preview. Check koma_state before retrying."
             }
             done(out)
         }
@@ -606,7 +606,7 @@ final class AgentCommands {
             return (frames, data.base64EncodedString())
         }) { result in
             guard self.enabled, !self.editor.closing, self.stamp == revision, !self.busy else {
-                reply(["error": "Access, selection or edits changed during rendering. Check iris_state."])
+                reply(["error": "Access, selection or edits changed during rendering. Check koma_state."])
                 return
             }
             switch result {
@@ -638,7 +638,7 @@ final class AgentCommands {
         do { try execute(request, reply: reply) } catch { reply(["error": error.localizedDescription]) }
     }
 
-    // Views never adopt the grid cursor on an agent's behalf. iris_select
+    // Views never adopt the grid cursor on an agent's behalf. koma_select
     // is the only way to select another file with a checked revision.
     private func changeView(_ p: inout Params) throws {
         let e = editor
@@ -666,7 +666,7 @@ final class AgentCommands {
         if let film {
             guard target == .grid else { throw CommandError("Use film with the grid view.") }
             guard film == "all" || e.files.contains(where: { e.look($0)?.title == film }) else {
-                throw CommandError("No photo has that look. Use a look from iris_list, or all.")
+                throw CommandError("No photo has that look. Use a look from koma_list, or all.")
             }
         }
         if match == true && (target != .compare || !e.canMatchCrop) {
@@ -697,11 +697,13 @@ final class AgentCommands {
     private func execute(_ request: Fields, reply: @escaping Reply) throws {
         let e = editor
         guard enabled, !e.closing else { throw CommandError("Agent access is paused.") }
-        guard let tool = request["tool"] as? String, let args = request["arguments"] as? Fields else {
+        guard let name = request["tool"] as? String, let args = request["arguments"] as? Fields else {
             throw CommandError("Expected a tool name and arguments object.")
         }
+        // A client can keep its old bridge running across an app update.
+        let tool = name.hasPrefix("iris_") ? "koma_" + name.dropFirst(5) : name
         var p = Params(input: args)
-        if tool == "iris_state" {
+        if tool == "koma_state" {
             try p.finish()
             settled(reply, ticket: e.token)
             return
@@ -709,13 +711,13 @@ final class AgentCommands {
         guard !busy else {
             throw CommandError("Koma is busy with a gesture, dialog or save. Check state again shortly.")
         }
-        if tool == "iris_open" {
+        if tool == "koma_open" {
             let choose = try p.bool("choose") ?? false
             try p.finish()
             e.window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             if choose {
-                reply(["picker": "Choose a shoot in Koma, then call iris_state."])
+                reply(["picker": "Choose a shoot in Koma, then call koma_state."])
                 DispatchQueue.main.async { if self.enabled { e.choose() } }
             } else {
                 settled(reply, ticket: e.token)
@@ -723,9 +725,9 @@ final class AgentCommands {
             return
         }
         guard !e.files.isEmpty else { throw CommandError("Open a folder of photos in Koma first.") }
-        if tool == "iris_list" || tool == "iris_contact_sheet" {
+        if tool == "koma_list" || tool == "koma_contact_sheet" {
             let start = try p.integer("start", 1...e.files.count) ?? 1
-            let sheet = tool == "iris_contact_sheet"
+            let sheet = tool == "koma_contact_sheet"
             let limit = try p.integer("limit", 1...(sheet ? 12 : 200)) ?? (sheet ? 12 : 100)
             try p.finish()
             let range = (start - 1)..<min(e.files.count, start - 1 + limit)
@@ -739,14 +741,14 @@ final class AgentCommands {
         }
         guard try p.text("revision") == stamp else {
             throw CommandError(
-                "Stale or missing revision. The selection or edits may have changed. Inspect iris_state and the new preview before retrying."
+                "Stale or missing revision. The selection or edits may have changed. Inspect koma_state and the new preview before retrying."
             )
         }
-        if tool == "iris_batch" {
+        if tool == "koma_batch" {
             try batch(&p, reply: reply)
             return
         }
-        if tool == "iris_select" {
+        if tool == "koma_select" {
             let number = try p.integer("index", 1...e.files.count)
             let file = try p.text("filename")
             let direction = try p.text("direction", ["previous", "next"])
@@ -764,23 +766,23 @@ final class AgentCommands {
             settled(reply, ticket: e.token)
             return
         }
-        if tool == "iris_view" {
+        if tool == "koma_view" {
             try changeView(&p)
             reply(state())
             return
         }
         guard let doc = e.draft, let pixels = e.preview else {
-            throw CommandError("Selected photo is unavailable. Check iris_state.")
+            throw CommandError("Selected photo is unavailable. Check koma_state.")
         }
         let sourceSize = CGSize(width: doc.info.width, height: doc.info.height)
         switch tool {
-        case "iris_preview", "iris_edit":
+        case "koma_preview", "koma_edit":
             let limit = try p.integer("max_pixel", 256...1600) ?? 1024
             var next = doc.revision
             var kind = "edited"
             var proposal = false
             var proposedNote: ReviewNote?
-            if tool == "iris_edit" {
+            if tool == "koma_edit" {
                 proposal = try p.bool("preview_only") ?? false
                 let newVersion = try p.bool("new_version") ?? false
                 let review = try p.review()
@@ -812,7 +814,7 @@ final class AgentCommands {
             image(reply, details) {
                 try AgentImages.preview(pixels, sourceSize: sourceSize, edit: edit, kind: kind, maxPixel: limit)
             }
-        case "iris_history":
+        case "koma_history":
             guard let direction = try p.text("direction", ["undo", "redo", "previous_version", "next_version"]) else {
                 throw CommandError("Specify undo, redo, previous_version or next_version.")
             }
@@ -829,12 +831,12 @@ final class AgentCommands {
             }
             e.flash(direction == "undo" ? "Agent undid one step" : "Agent redid one step")
             reply(state())
-        case "iris_save", "iris_restore":
+        case "koma_save", "koma_restore":
             guard !draftsOnly else { throw CommandError("Agents are limited to drafts in the Koma Agents menu.") }
             guard let filename = try p.text("filename"), filename == e.current?.lastPathComponent else {
                 throw CommandError("Provide the exact selected source filename.")
             }
-            let restore = tool == "iris_restore"
+            let restore = tool == "koma_restore"
             let advance = restore ? false : try p.bool("advance") ?? false
             try p.finish()
             if restore {
@@ -845,7 +847,7 @@ final class AgentCommands {
                 guard doc.dirty else { throw CommandError("There are no unsaved changes.") }
                 guard doc.revision.edit != iris_Recipe(doc.info, nil).edit else {
                     throw CommandError(
-                        "This would restore the original. Undo the reset and use iris_restore explicitly.")
+                        "This would restore the original. Undo the reset and use koma_restore explicitly.")
                 }
             }
             e.save(advance: advance, restore: restore) { error in

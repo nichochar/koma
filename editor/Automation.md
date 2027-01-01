@@ -85,43 +85,43 @@ command = "/Applications/Koma.app/Contents/MacOS/koma-mcp"
 args = ["mcp"]
 ```
 
-Open a fresh chat in the project if an existing chat hasn't picked up the
-tools. The MCP tools use the
-`iris_` prefix for compatibility. Use the `koma` server name in your client.
+Koma 1.7.1 and later list tools under `koma_`. If your client still shows
+the old names after an update, reconnect the server and open a fresh chat.
+Existing scripts can keep using the old names.
 
 ## Tool reference
 
 | Tool | Use |
 | --- | --- |
-| `iris_open` | Launch or focus Koma. Pass `choose: true` to present the native picker. |
-| `iris_state` | Get the current selection, revision, crop, tones, review note, view, save plan, access and undo status. No image. |
-| `iris_list` | List up to 200 filenames, indices, unsaved flags and known review notes. Indices start at 1. |
-| `iris_contact_sheet` | See up to 12 numbered thumbnails, including drafts, without changing selection. |
-| `iris_batch` | Inspect, propose or apply drafts on up to six indexed photos without moving selection. |
-| `iris_select` | Choose an index, filename or direction. Other drafts stay in memory. |
-| `iris_preview` | Inspect the edited frame, original or dimmed crop overlay as JPEG. |
-| `iris_edit` | Try a proposal with `preview_only: true` or apply one undoable edit. Both return the result as JPEG. |
-| `iris_history` | Step through undo or redo within the active version, or switch versions. |
-| `iris_view` | Switch between Crop, Adjust, Compare and Grid. Set guides, clean preview, detail zoom, matched framing, picks or palette. |
-| `iris_save` | Save a draft and optionally advance. Check `saved_as` and the JPEG `lossless` flag. |
-| `iris_restore` | Restore the archived original or retire the matching TIFF companion. |
+| `koma_open` | Launch or focus Koma. Pass `choose: true` to present the native picker. |
+| `koma_state` | Get the current selection, revision, crop, tones, review note, view, save plan, access and undo status. No image. |
+| `koma_list` | List up to 200 filenames, indices, unsaved flags and known review notes. Indices start at 1. |
+| `koma_contact_sheet` | See up to 12 numbered thumbnails, including drafts, without changing selection. |
+| `koma_batch` | Inspect, propose or apply drafts on up to six indexed photos without moving selection. |
+| `koma_select` | Choose an index, filename or direction. Other drafts stay in memory. |
+| `koma_preview` | Inspect the edited frame, original or dimmed crop overlay as JPEG. |
+| `koma_edit` | Try a proposal with `preview_only: true` or apply one undoable edit. Both return the result as JPEG. |
+| `koma_history` | Step through undo or redo within the active version, or switch versions. |
+| `koma_view` | Switch between Crop, Adjust, Compare and Grid. Set guides, clean preview, detail zoom, matched framing, picks or palette. |
+| `koma_save` | Save a draft and optionally advance. Check `saved_as` and the JPEG `lossless` flag. |
+| `koma_restore` | Restore the archived original or retire the matching TIFF companion. |
 
-Read `iris_state` and inspect the relevant image before editing. Carry the
+Read `koma_state` and inspect the relevant image before editing. Carry the
 latest `revision` into selection, preview, edit, batch, history, view, save
 and restore requests. Saves and restores also require the exact selected filename.
 If someone changes the selection or draft, inspect the new state and
 preview before replanning. If a request times out, check the current state
 before issuing another command.
 
-The `palette` field in `iris_state` describes the current interface.
-Pass `tide`, `blue_hour`, `iris`, `pollen` or `ember` as `palette` in
-`iris_view` to change the remembered accent when asked. A palette-only
-change keeps the draft, selection and zoom intact.
+Read the current accent in `koma_state`. To change it when asked, pass
+`palette` to `koma_view`, for example `"palette": "pollen"`. The tool schema
+lists all available colors. A palette change keeps the draft, selection
+and zoom intact.
 
-Set `shortcuts` in `iris_view` to show or hide the current workspace’s shortcut
+Set `shortcuts` in `koma_view` to show or hide the current workspace’s shortcut
 row for the session. The user can press **?** to remember a preference on this Mac.
 
-Pass `view` to `iris_view` with `crop`, `adjust`, `compare` or `grid`. Read
+Pass `view` to `koma_view` with `crop`, `adjust`, `compare` or `grid`. Read
 `view` in the reply for the active workspace. The legacy `panel` reports
 the last editing panel. Existing callers can still send `panel` and
 `compare` together. Omit both when sending `view`.
@@ -136,7 +136,7 @@ In Grid, use `picks_only: true` to filter to starred photos. Check
 `picks_only` in the response. With no known picks Grid shows All. If
 `loading_picks` is true, check again after the archive scan. The highlighted
 tile (`grid_index`, `grid_filename`) can differ from the selected photo
-(`index`, `filename`). Use `iris_select` to change the agent’s target.
+(`index`, `filename`). Use `koma_select` to change the agent’s target.
 Switching views alone never adopts a browsing cursor.
 
 For crops, measure `[left, top, width, height]` on the clean edited
@@ -154,18 +154,18 @@ step. Angles are absolute clockwise degrees within the current quarter
 turn. Exposure is absolute EV from −2 to +2. Contrast, highlights, shadows,
 warmth and saturation range from −100 to 100. Unspecified tones stay intact.
 
-For Fujifilm JPEG and RAF files, `iris_state` and `iris_batch` include a
+For Fujifilm JPEG and RAF files, `koma_state` and `koma_batch` include a
 `film` object with the `look`, film `simulation` and camera `settings`. When a
 published recipe is within two settings, `recipe` names it and `differs` lists
-each departure with both values. `iris_list` gives the `look` for each photo.
+each departure with both values. `koma_list` gives the `look` for each photo.
 While `loading_looks` is true, some may be missing. Pass one of those names as
-`film` to `iris_view` with the grid view to show only that look, or `all` to
+`film` to `koma_view` with the grid view to show only that look, or `all` to
 clear it. Check `film_filter` in the reply. A look starting with `≈` is a near
 match. These settings describe the capture and can't be edited.
 
 ## Review a shoot in batches
 
-Use `iris_contact_sheet` for an overview and `iris_batch` for specific
+Use `koma_contact_sheet` for an overview and `koma_batch` for specific
 frames. Each batch contains one to six distinct `items` with the one-based
 `index` and exact `filename` from a list or contact sheet. Results follow
 that order. Inspect and proposal calls return a numbered JPEG sheet for
@@ -176,7 +176,7 @@ multiple frames, or a larger JPEG for one frame. Use a single item with
    `"edited"`, `"original"` or `"overlay"`. Each photo row includes its
    own `frame_revision`, current draft settings and any review note.
 2. Send `mode: "preview_only"` with each item's `frame_revision` and
-   its own `edit` object. Use the same crop and tone fields as `iris_edit`.
+   its own `edit` object. Use the same crop and tone fields as `koma_edit`.
    Each row reports the resulting settings under `proposal`. Use
    `kind: "overlay"` to inspect the proposal's crop boundaries.
 3. When ready, send `mode: "apply"` with the revisions and proposed
@@ -186,17 +186,17 @@ multiple frames, or a larger JPEG for one frame. Use a single item with
    untouched.
 
 For an alternate, pass `new_version: true` beside `edit` in a batch
-item or at the top level in `iris_edit`. Include it in the preview and
+item or at the top level in `koma_edit`. Include it in the preview and
 apply calls. Only changed proposals fork. Read `version_index` (one-based),
 `version_count` and `version_title` on the returned photo. On the selected
-photo use `iris_history` with `direction` set to `previous_version` or
+photo use `koma_history` with `direction` set to `previous_version` or
 `next_version` to cycle without changing either recipe. Carry the new revision
 forward. Saving affects only the active version. Moving files to Trash
 requires the Mac confirmation and is unavailable over MCP.
 
 An item can also include a plain-language `reason` of up to 240 characters
 and a Boolean `pick` flag. These fields sit beside `edit` in a batch
-item and at the top level in `iris_edit`. A reason or pick can be added
+item and at the top level in `koma_edit`. A reason or pick can be added
 without changing pixels. Use an empty reason or `pick: false` to clear
 either field. Pixel changes carry a fresh note when provided. Saving an
 edited JPEG preserves its review note with the saved edit. Notes added to
@@ -205,12 +205,12 @@ an otherwise clean photo stay in the current session.
 Use the most recent global `revision` between calls and the
 `frame_revision` for each target. If a revision is stale, inspect the
 affected frames again before retrying. To save a photo after review,
-select it and use `iris_save` with its exact filename and current
+select it and use `koma_save` with its exact filename and current
 revision.
 
 ## Command line
 
-The same tools work from a shell without an MCP client. Drop the `iris_`
+The same tools work from a shell without an MCP client. Drop the `koma_`
 prefix. With Koma installed in Applications and open, try these commands.
 
 ```sh

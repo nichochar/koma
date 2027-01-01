@@ -278,7 +278,7 @@ struct Benchmarks {
             if i > 0 { current = AgentCommands(e) }
             func sheet() -> String {
                 var response: Fields?
-                current.handle(["tool": "iris_contact_sheet", "arguments": ["start": 1, "limit": count]]) {
+                current.handle(["tool": "koma_contact_sheet", "arguments": ["start": 1, "limit": count]]) {
                     response = $0
                 }
                 wait { response != nil }

@@ -59,7 +59,7 @@ codex mcp add koma -- /Applications/Koma.app/Contents/MacOS/koma-mcp mcp
 
 > Use Koma to crop these photos and show me your favorites in Compare.
 
-**For other MCP clients**, use **Agents → Connect an Agent… → Copy MCP command**. Choose a client that supports image results. The [agent guide](editor/Automation.md#connect-a-client) covers configuration and the full `iris_` tool reference.
+**For other MCP clients**, use **Agents → Connect an Agent… → Copy MCP command**. Choose a client that supports image results. See [client setup](editor/Automation.md#connect-a-client) and the [Koma tool reference](editor/Automation.md#tool-reference).
 
 **The optional [Koma Review skill](skills/koma-review/)** teaches Codex how to frame a sequence, check each result and leave useful notes. To install it from a source checkout, run
 
