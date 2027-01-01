@@ -4,34 +4,23 @@ priv fn review_layout(s: Screen, mut out: [Item], mut n: u64) {
     let w = s.width
     let h = s.height
     let solo = s.focus != 0
-    let footer = h - 30.0
     let strip = if h < 740.0 { 74.0 } else { 82.0 }
-    let bottom = footer - strip
+    let bottom = h - strip
     let details = 94.0
-    let top = if solo { footer } else { bottom - details }
-    let caption = top - 33.0
+    let top = if solo { h } else { bottom - details }
+    let caption = top - 48.0
     let margin = if w < 1100.0 { 24.0 } else { 32.0 }
     let pane = if solo { w - margin * 2.0 } else { w / 2.0 - 1.5 * margin }
     let px = if solo { margin } else { w / 2.0 + margin / 2.0 }
     let ph = (caption - 77.0).max(1.0)
     if !solo {
         place_item(mut out, mut n, 19, 15, margin, 77.0, pane, ph, 1.0)
-        let both = s.outline == 3
-        let outline = s.outline == 1 || both
-        let match_crop = s.outline == 2 || both
-        let center = margin + pane / 2.0
-        let offset = if both { 110.0 } else if s.outline != 0 { 50.0 } else { 0.0 }
-        let first = center + 43.0 - (if both { 60.0 } else { 0.0 })
-        place_item(mut out, mut n, 0, 16, center - offset - 88.0, caption, 176.0, CONTROL, 1.0)
-        if outline { place_item(mut out, mut n, 16, 14, first, caption + 2.0, 92.0, SEGMENT, 0.0) }
-        if match_crop {
-            let x = first + (if both { 96.0 } else { 0.0 })
-            place_item(mut out, mut n, 34, 14, x, caption + 2.0, 116.0, SEGMENT, 0.0)
-        }
+        caption_row(mut out, mut n, margin, pane, caption, true, s.outline & 1 == 1, s.outline & 2 == 2)
     }
     place_item(mut out, mut n, 29, 15, px, 77.0, pane, ph, 0.0)
-    place_item(mut out, mut n, 0, 16, px, caption, pane, 32.0, 0.0)
+    caption_row(mut out, mut n, px, pane, caption, false, !solo, !solo)
     if !solo {
+        place_item(mut out, mut n, 36, 14, w - 194.0, top + (details - CONTROL) / 2.0, CONTROL, CONTROL, 0.0)
         place_item(mut out, mut n, 0, 3, 0.0, top, w, 1.0, 0.0)
         place_item(mut out, mut n, 0, 17, 0.0, top, w, details, 0.0)
         place_item(mut out, mut n, 7, 1, w - 150.0, top + (details - CONTROL) / 2.0, CONTROL, CONTROL, 0.0)
@@ -47,10 +36,35 @@ priv fn review_layout(s: Screen, mut out: [Item], mut n: u64) {
                 84.0, 60.0, i.to_f64())
         }
     }
-    place_item(mut out, mut n, 0, 0, 0.0, footer, w, 30.0, 1.0)
-    place_item(mut out, mut n, 0, 3, 0.0, footer, w, 1.0, 0.0)
-    place_item(mut out, mut n, 0, 18, 0.0, footer, w, 30.0, 0.0)
-    place_item(mut out, mut n, 35, 1, INSET - PAD, footer + 1.0, 190.0, SEGMENT, 1.0)
+    // The look stays with the photo's identity even when keyboard hints are hidden.
+    let file_span = (w * 0.19).min(224.0)
+    let film_y = if solo { caption + 10.0 } else { top + details / 2.0 + 8.0 }
+    place_item(mut out, mut n, 35, 1, INSET - PAD, film_y, file_span + PAD * 2.0, SEGMENT, 1.0)
+    if s.shortcuts == 0 {
+        let center = if solo { caption + 24.0 } else { bottom + strip / 2.0 }
+        place_item(mut out, mut n, 90, 1, w - 40.0, center - SEGMENT / 2.0, SEGMENT, SEGMENT, 0.0)
+    }
+}
+
+// Optical center is the image center, even with just one action available.
+// Both panes use the same hit boxes, gap and baseline. At 940pt the narrow
+// pane is 434pt and still has 184pt for the caption.
+priv fn caption_row(mut out: [Item], mut n: u64, x: f64, width: f64, y: f64,
+                    original: bool, first: bool, second: bool) {
+    let button = 116.0
+    let actions = if first && second { 2.0 * button + GAP } else if first || second { button } else { 0.0 }
+    let gap = if actions > 0.0 { PAD } else { 0.0 }
+    let label: f64 = if original { 144.0 } else { 184.0 }
+    let start = x + (width - label - gap - actions) / 2.0
+    let next = start + label + gap
+    place_item(mut out, mut n, 0, 16, start, y + 8.0, label, CONTROL, if original { 1.0 } else { 0.0 })
+    if first {
+        place_item(mut out, mut n, if original { 16 } else { 38 }, 14, next, y + 10.0, button, SEGMENT, 0.0)
+    }
+    if second {
+        let left = if first { next + button + GAP } else { next }
+        place_item(mut out, mut n, if original { 34 } else { 37 }, 14, left, y + 10.0, button, SEGMENT, 0.0)
+    }
 }
 
 @repr(C) @derive(Copy)
@@ -94,12 +108,12 @@ pub fn review_outline(r: Recipe, p: ReviewPhoto) -> ReviewOutline {
 }
 
 test "compare emits the active pane and thumbnails directly" {
-    let screen = Screen { width: 1020.0, height: 700.0, mode: 2, outline: 3, count: 30, index: 9, first: 4, focus: 0 }
+    let screen = Screen { width: 1020.0, height: 700.0, mode: 2, outline: 3, count: 30, index: 9, first: 4, focus: 0, shortcuts: 0 }
     let empty = Item { id: 0, kind: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, value: 0.0 }
     let buffer: [Item; 48] = [empty; 48]
     assert layout(screen, mut buffer) < 48
     assert hit(buffer, 200.0, 140.0) == 19 && hit(buffer, 750.0, 140.0) == 29
-    assert hit(buffer, 64.0, 632.0) == 104
+    assert hit(buffer, 64.0, 664.0) == 104
     screen.focus = 1
     let size = layout(screen, mut buffer)
     let found = false

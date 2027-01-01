@@ -5,7 +5,7 @@ description: Use when asked for a Koma pass, AI cropping of a shoot including JP
 
 # Koma photo review
 
-Use Koma's local MCP for all photo inspection, rendering, and edits. Use `iris_open` to launch Koma if needed. Ask the user to choose the folder in the file picker (`choose: true`) if no shoot is open. Tool names start with `iris_`. For a request like “do the usual Koma pass,” infer individual crops, select a few favorites, and show the draft results in Compare. Keep tone and rotation unchanged unless the user wants them. Approval of a previous shoot does not authorize saving this one.
+Use Koma's local MCP for all photo inspection, rendering, and edits. Use `iris_open` to launch Koma if needed. Ask the user to choose the folder in the file picker (`choose: true`) if no shoot is open. Tool names start with `iris_`. For a request like “do the usual Koma pass,” review composition, light and color on each frame, pick a few favorites and show the drafts in Compare. Honor crop-only requests and leave deliberate film looks intact. Approval of a previous shoot does not authorize saving this one.
 
 ## Read the room
 
@@ -20,13 +20,21 @@ For Fujifilm shoots, `look` in `iris_list` and `film` in `iris_state` report the
 - Compose individually. Avoid a universal crop, forced thirds, or tight crops on soft frames. Prefer restraint for already strong compositions. Check output pixels and faces on the rendered result.
 - Give each edit a short photographic explanation grounded in visible details, such as “The red sleeve leads from the lower corner to the letters. I cut just below the phone.” Use the `reason` field, a single line up to 240 characters. Use `pick: true` for standouts, with no fixed quota.
 
+## Light, color and alternatives
+
+- Inspect the in-camera look and the actual image. Compare nearby expressions under the same light. Judge skin against a known neutral, watch bright windows and paper, and check for clipped whites. Preserve the mood. Leave good tones alone. On monochrome photos, work with light and contrast.
+- Adjust exposure in EV and use shadows, highlights, contrast, warmth and saturation selectively. These are absolute settings. Inspect the rendered proposal, especially skin, and compare with `M` on a cropped shot. A JPEG tone edit will be re-encoded on save. Be clear when working from camera JPEGs. RAW development is separate.
+- For a redo, alternate framing or a change to a personal draft, keep the first choice. On Koma 1.7+ include `new_version: true` beside `edit` in both batch calls. For a different composition measured on the full original, inspect `kind: "original"` and set `reset: "crop"` inside that new version's edit before giving the crop. Preserve existing tones, notes and picks as appropriate. Leave the previous version intact. On older builds show a preview first.
+- Verify `version_count` and `version_index`. In Compare use `[` or `]` to switch, `A` to ask for another option and `M` to compare light at identical framing. Only the active version of each photo is rendered on save. Check which version the user approved.
+- Leave accidental and soft frames available to cull. The user can press Delete in Compare to see the exact JPEG and RAW files, Return to confirm or Escape to cancel. Never infer a deletion from a processing request.
+
 ## Inspect, propose, review
 
 Use `iris_batch` for one to six frames at a time without moving the user's window. Carry the latest global `revision` and each photo's opaque `frame_revision` forward. Finish a small group before starting another.
 
 1. Inspect with `mode: "inspect"`, `kind: "edited"` and `items` containing exact `index` and `filename`. A single target returns a larger photo. Check that existing edits are preserved. Request original or overlay for context when needed.
 2. For each target add its returned `frame_revision`, an `edit` object and sibling `reason` and `pick` fields. The crop is **[left, top, width, height]** in fractions of the clean edited image, measured from top left. Exclude any sheet padding. Cropping again compounds the crop. Do not reset previous edits to solve a coordinate problem. For rotation or tones see [the tool reference](https://github.com/nichochar/koma/blob/main/editor/Automation.md).
-3. Request `mode: "preview_only"`. Look at the actual returned images and `proposal.crop_pixels`. JPEG alignment can move the crop by a few pixels. Refine weak edges, and only then send the same items with `mode: "apply"`. Verify the returned settings match the proposal and inspect the final thumbnails. Changes are undoable drafts. Metadata alone on a clean image is session-only. Include the fresh reason and pick on any replacement edit.
+3. Request `mode: "preview_only"`. Look at the actual returned images and `proposal.crop_pixels`. JPEG alignment can move the crop by a few pixels. Refine weak edges, and only then send the same items with `mode: "apply"`. Verify the returned settings match the proposal and inspect the final thumbnails. Ordinary edits are undoable drafts. Switch versions to revisit a fork. Metadata alone on a clean image is session-only. Include the fresh reason and pick on any replacement edit.
 4. If the session changes, a command times out, or a revision is stale, stop that operation and inspect the actual photo and settings again. Never retry a relative crop blindly.
 5. Show a strong frame with `iris_select`, then `iris_view` using `view: "compare"`, `compare_outline: true`, `match_crop: false`, `focus: false`. The original and edited photo show the effect of framing, light and color. If the user wants to judge color in a cropped image and `can_match_crop` is true, set `match_crop: true` to align both views. Leave a note explaining the changes you actually made.
 6. Summarize the count, exceptions and a few choices. V toggles Compare, O the outline, M matched framing and G the inline Grid. For a picks overview use `view: "grid", picks_only: true` and check `picks_only` in the reply. Grid browsing leaves the selected file alone until the user opens a tile. Drafts stay in memory until saved or discarded.

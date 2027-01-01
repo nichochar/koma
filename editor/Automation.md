@@ -9,10 +9,34 @@ same window. Here are three ways to start.
 
 A proposal gives the agent a rendered image without changing your window.
 An applied edit appears immediately, with an accent-colored dot in the filmstrip.
-On the selected photo, **⌘Z** undoes the whole edit, including its review note.
+On the selected photo, **⌘Z** undoes a step within a version, including its review note.
 You can adjust the crop by hand, open Compare to see the original beside the
 draft, then save with **⌘S**. Drafts stay in memory while you browse the
 open shoot. Save the ones you want before leaving the folder or quitting.
+
+## Ask AI in Compare
+
+Press **A** or **⌘K**, then type a request about the current photo.
+**Return** sends it. **Shift-Return** starts a new line. **Esc** cancels. This requires a recent, signed-in
+[Codex CLI](https://developers.openai.com/codex/cli/) with image input.
+Koma looks in the usual Homebrew, local bin, Vite+ and app locations.
+This is a separate one-photo request, independent of the MCP access menu.
+
+On Send, Koma passes Codex two JPEG previews (original and current, up to
+1056 pixels), the prompt, crop, adjustments, current note and the last
+answer on that photo. Previews are newly rendered without camera metadata.
+The CLI runs an ephemeral read-only session with web search and shell
+tools disabled. Koma validates the returned crop and six sliders locally.
+An answer can explain a choice. An edit opens a new version. Moving to a
+different photo cancels the request. A late reply cannot overwrite a newer edit.
+
+Use **[** and **]** to switch between versions in Compare. Each has its
+own undo history. **⇧⌘J** lists versions and lets you duplicate one for
+manual edits. Saving renders the active version and keeps alternate
+recipes and notes under `~/Library/Application Support/Koma/Versions`.
+If the selected version already matches disk, use **Keep alternate versions
+on this Mac** in that menu. Versions follow the file path and original
+content on this Mac. Undo stacks and chat context end with the session.
 
 ## Choose the agent's access
 
@@ -77,7 +101,7 @@ tools. The MCP tools use the
 | `iris_select` | Choose an index, filename or direction. Other drafts stay in memory. |
 | `iris_preview` | Inspect the edited frame, original or dimmed crop overlay as JPEG. |
 | `iris_edit` | Try a proposal with `preview_only: true` or apply one undoable edit. Both return the result as JPEG. |
-| `iris_history` | Undo or redo one step on the current photo. This includes manual edits. |
+| `iris_history` | Step through undo or redo within the active version, or switch versions. |
 | `iris_view` | Switch between Crop, Adjust, Compare and Grid. Set guides, clean preview, detail zoom, matched framing, picks or palette. |
 | `iris_save` | Save a draft and optionally advance. Check `saved_as` and the JPEG `lossless` flag. |
 | `iris_restore` | Restore the archived original or retire the matching TIFF companion. |
@@ -93,6 +117,9 @@ The `palette` field in `iris_state` describes the current interface.
 Pass `tide`, `blue_hour`, `iris`, `pollen` or `ember` as `palette` in
 `iris_view` to change the remembered accent when asked. A palette-only
 change keeps the draft, selection and zoom intact.
+
+Set `shortcuts` in `iris_view` to show or hide the current workspace’s shortcut
+row for the session. The user can press **?** to remember a preference on this Mac.
 
 Pass `view` to `iris_view` with `crop`, `adjust`, `compare` or `grid`. Read
 `view` in the reply for the active workspace. The legacy `panel` reports
@@ -154,9 +181,18 @@ multiple frames, or a larger JPEG for one frame. Use a single item with
    `kind: "overlay"` to inspect the proposal's crop boundaries.
 3. When ready, send `mode: "apply"` with the revisions and proposed
    edit fields. Koma validates the whole batch before applying it.
-   Each changed photo gets one undo step and a new `frame_revision`.
+   Each changed photo gets an undo step or a new version, plus a fresh `frame_revision`.
    Apply returns the resulting draft settings and leaves the photos on disk
    untouched.
+
+For an alternate, pass `new_version: true` beside `edit` in a batch
+item or at the top level in `iris_edit`. Include it in the preview and
+apply calls. Only changed proposals fork. Read `version_index` (one-based),
+`version_count` and `version_title` on the returned photo. On the selected
+photo use `iris_history` with `direction` set to `previous_version` or
+`next_version` to cycle without changing either recipe. Carry the new revision
+forward. Saving affects only the active version. Moving files to Trash
+requires the Mac confirmation and is unavailable over MCP.
 
 An item can also include a plain-language `reason` of up to 240 characters
 and a Boolean `pick` flag. These fields sit beside `edit` in a batch

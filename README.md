@@ -59,14 +59,20 @@ Start a fresh chat with Koma open. Try **“Use $koma-review on this folder. Kee
 
 | I want to… | In Koma |
 | --- | --- |
+| See keyboard shortcuts | Press **?** to toggle the shortcut row. Koma remembers your choice. |
 | Review the whole shoot | **G** opens Grid from any view. Choose **Picks** to see the stars. Click a photo to compare it. |
 | Review light and color | **V** opens Compare. If the framing also changed, **M** matches the crop on both sides. |
+| Try a different edit | In Compare, press **A** and ask “What if we tried a vertical crop?” Press **Return** to send. |
+| Switch versions | **[** and **]** in Compare. **⇧⌘J** opens Versions for manual copies too. |
+| Cull a shot | In Compare, press **Delete**. Check the listed files. **Return** moves the group to Trash. **Esc** cancels. |
 | See exactly what was cut | Toggle **O** in Compare or hold **Space** for the original. |
 | Refine a draft | **C** to crop, **⇧G** to cycle guides, **H** to trace a horizon, **E** for light and color. |
 | Know which Fujifilm look I shot with | Read its name beside the camera details and press **I** for every setting. In Grid, filter the shoot by look. |
 | Undo the last edit on this photo | **⌘Z** works for your edits and the agent's. |
 | Keep one or all | **⌘S** saves the current draft. **⇧⌘S** reviews all pending edits, including unstarred and manual drafts. |
 | Get the camera file back | **R** asks for confirmation before restoring the original. |
+
+**Ask AI** uses a signed-in [Codex CLI](https://developers.openai.com/codex/cli/). Sending a request shares your prompt, edit context and two small previews with Codex. An edit opens as another version of the photo. [How requests and versions work](editor/Automation.md#ask-ai-in-compare)
 
 ![Koma cropping a puffin with the rest of the photo dimmed and golden ratio guides visible.](docs/assets/koma-crop.jpg)
 
@@ -86,7 +92,11 @@ Start a fresh chat with Koma open. Try **“Use $koma-review on this folder. Kee
 
 ## What happens to my files?
 
-Drafts live in memory. Save the ones you want before leaving the folder or quitting. For formats Koma writes in place, it keeps the filename and archives the exact original bytes in a hidden folder. Reopening a saved edit starts from those original bytes, so repeated adjustments avoid stacking JPEG compression.
+Drafts live in memory. Save writes the selected version of each photo and keeps alternate recipes on this Mac. If the current version is already saved, choose **Versions → Keep alternate versions on this Mac** before quitting.
+
+Trash moves the visible photo and its matching JPEG or RAW into one recoverable folder. Koma looks for a unique same-name pair in the shoot and its RAW folder. The confirmation lists every file, including any Koma TIFF. Archived originals stay in place.
+
+For formats Koma writes in place, it keeps the filename and archives the exact original bytes in a hidden folder. Reopening a saved edit starts from those original bytes, so repeated adjustments avoid stacking JPEG compression.
 
 ![Saving Coast.jpg keeps the edited photo under the same name and the original at .originals/Coast.jpg.](docs/assets/saving.svg)
 

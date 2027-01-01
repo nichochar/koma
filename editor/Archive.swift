@@ -89,6 +89,13 @@ enum ArchiveError: LocalizedError {
 }
 
 enum Archive {
+    static func withVerifiedPhoto<T>(_ record: PhotoRecord, _ body: () throws -> T) throws -> T {
+        let location = try Location(record.url)
+        try location.shoot.lock(LOCK_EX)
+        _ = try verify(record, at: location)
+        return try withExtendedLifetime(location, body)
+    }
+
     static func open(_ url: URL) throws -> PhotoRecord {
         try inspect(Location(url), locked: LOCK_SH)
     }

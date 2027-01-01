@@ -59,6 +59,7 @@ final class ReviewGrid: NSView {
     private let all = ReviewFilter()
     private let picks = ReviewFilter()
     private let films = FilmFilter()
+    private let helpButton = NSButton()
     private var bar: iris_GridBar
     let tiles: ReviewTiles
     private let scan = OperationQueue()
@@ -100,6 +101,13 @@ final class ReviewGrid: NSView {
         scroll.drawsBackground = false
         scroll.documentView = tiles
         addSubview(scroll)
+        helpButton.image = NSImage(systemSymbolName: "questionmark.circle", accessibilityDescription: "Show keyboard shortcuts")
+        helpButton.isBordered = false
+        helpButton.contentTintColor = dim
+        helpButton.toolTip = "Show keyboard shortcuts   ?"
+        helpButton.target = editor
+        helpButton.action = #selector(Editor.shortcuts)
+        addSubview(helpButton)
         positionViews()
         tiles.rebuild(picksOnly: false, preserving: editor.index)
         scanPicks(editor)
@@ -117,6 +125,8 @@ final class ReviewGrid: NSView {
     private func positionViews() {
         bar = iris_grid_bar(bounds.width, bounds.height, films.superview != nil)
         films.frame = bar.film.gridRect
+        helpButton.isHidden = editor?.showsShortcuts == true
+        helpButton.frame = CGRect(x: bounds.maxX - 40, y: bar.hint.gridRect.midY - 14, width: 28, height: 28)
         let track = bar.filter.gridRect.insetBy(dx: bar.segment_inset, dy: 0)
         for (i, button) in [all, picks].enumerated() {
             button.inset = bar.segment_inset
@@ -278,8 +288,9 @@ final class ReviewGrid: NSView {
         NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
         box(dirtyRect.intersection(bounds), canvas)
         surface(bar.filter.gridRect, .track)
-        let hint = editor?.batchProgress ?? editor?.notice ?? "Arrow keys to browse     ·     Click or press Return to compare"
-        textLabel(hint, bar.hint.gridRect, .caption, muted, .right)
+        if let hint = editor?.batchProgress ?? editor?.notice {
+            textLabel(hint, bar.hint.gridRect.right(32), .caption, muted, .right)
+        }
         box(bar.divider.gridRect, rule)
     }
 }

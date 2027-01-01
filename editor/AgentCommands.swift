@@ -159,6 +159,12 @@ private struct Params {
     }
 }
 
+// In-app suggestions are validated by the same typed proposal path as MCP.
+func validatedEdit(_ fields: Fields, for doc: Draft) throws -> iris_Recipe {
+    var input = Params(input: fields)
+    return try input.proposed(for: doc)
+}
+
 private struct ReviewInput {
     let reason: String?
     let pick: Bool?
@@ -215,6 +221,7 @@ private struct BatchTarget {
     let revision: String?
     let edit: Fields?
     let review: ReviewInput
+    let newVersion: Bool
 }
 
 private struct BatchInspection {
@@ -323,6 +330,8 @@ final class AgentCommands {
         var fields: Fields = [
             "source_pixels": [doc.info.width, doc.info.height], "draft": settings(doc.revision, doc: doc),
             "unsaved": doc.dirty, "has_saved_edit": doc.record.edit != nil,
+            "version_index": doc.activeVersion + 1, "version_count": doc.versionCount,
+            "version_title": doc.versionTitle,
             "can_undo": !doc.undo.isEmpty, "can_redo": !doc.redo.isEmpty,
         ]
         fields.merge(formatFields(doc.record.url)) { _, value in value }
@@ -346,11 +355,15 @@ final class AgentCommands {
     }
 
     @discardableResult
-    private func checkpoint(_ doc: Draft, recipe: iris_Recipe, note: ReviewNote?) -> Bool {
+    private func checkpoint(_ doc: Draft, recipe: iris_Recipe, note: ReviewNote?, newVersion: Bool = false) -> Bool {
         let old = doc.revision
         let oldNote = doc.review
         let recipeChanged = !old.matches(recipe)
         guard recipeChanged || oldNote?.reason != note?.reason || oldNote?.pick != note?.pick else { return false }
+        if newVersion {
+            doc.fork(recipe, note: note, title: "Agent edit")
+            return true
+        }
         if recipeChanged { doc.revision = recipe }
         doc.checkpoint(from: old, align: false, review: note)
         return true
@@ -365,7 +378,7 @@ final class AgentCommands {
             "palette": Palette.current.rawValue,
             "panel": panels[Int(e.mode)], "guides": guides[Int(e.grid)], "focus": e.focus,
             "busy": busy, "ready": e.preview != nil, "showing_original": e.before,
-            "view": e.workspace.name, "compare": e.comparing, "compare_outline": e.compareOutline,
+            "view": e.workspace.name, "shortcuts": e.showsShortcuts, "compare": e.comparing, "compare_outline": e.compareOutline,
             "match_crop": e.matchCrop && e.canMatchCrop, "can_match_crop": e.canMatchCrop,
             "loading_picks": e.reviewGrid?.loadingPicks ?? false,
             "loading_looks": e.loadingLooks, "film_filter": e.reviewGrid?.film ?? "all",
@@ -413,6 +426,10 @@ final class AgentCommands {
             let file = editor.files[i]
             let doc = editor.drafts[file]
             var row: Fields = ["index": i + 1, "filename": file.lastPathComponent, "unsaved": doc?.dirty == true]
+            if let doc {
+                row["version_count"] = doc.versionCount
+                row["version_index"] = doc.activeVersion + 1
+            }
             row.merge(formatFields(file)) { _, value in value }
             if let note = doc?.review { row["review"] = reviewFields(note) }
             if let film = editor.look(file) { row["look"] = film.title }
@@ -502,12 +519,13 @@ final class AgentCommands {
             }
             let revision = mode == "inspect" ? nil : try item.text("frame_revision")
             let edit = mode == "inspect" ? nil : try item.object("edit")
+            let newVersion = mode == "inspect" ? false : try item.bool("new_version") ?? false
             let review = mode == "inspect" ? ReviewInput(reason: nil, pick: nil) : try item.review()
             try item.finish()
             if mode != "inspect" && edit?.isEmpty != false && !review.specified {
                 throw CommandError("Index \(index) needs an edit, reason or pick.")
             }
-            return BatchTarget(index: index, url: url, revision: revision, edit: edit, review: review)
+            return BatchTarget(index: index, url: url, revision: revision, edit: edit, review: review, newVersion: newVersion)
         }
         try p.finish()
         if mode == "apply" && (kind != nil || limit != nil) {
@@ -544,7 +562,11 @@ final class AgentCommands {
         if count > 0 {
             batchGeneration &+= 1
             editor.needsDisplay = true
-            editor.flash(count == 1 ? "Agent draft  ·  ⌘Z to undo" : "Agent updated \(count) photo drafts")
+            if plans.contains(where: { $0.target.newVersion }) {
+                editor.flash("New versions  ·  [ ] to switch in Compare")
+            } else {
+                editor.flash(count == 1 ? "Agent draft  ·  ⌘Z to undo" : "Agent updated \(count) photo drafts")
+            }
         }
         reply(batchReply(changes))
     }
@@ -552,7 +574,7 @@ final class AgentCommands {
     private func apply(_ plan: BatchPlan) -> Fields {
         let frame = plan.frame
         let doc = frame.doc
-        let changed = checkpoint(doc, recipe: plan.recipe, note: plan.note)
+        let changed = checkpoint(doc, recipe: plan.recipe, note: plan.note, newVersion: plan.target.newVersion)
         let output: BatchFrame
         if changed {
             editor.drafts[plan.target.url] = doc
@@ -626,6 +648,7 @@ final class AgentCommands {
         let palette = try p.text("palette", Palette.allCases.map(\.rawValue)).flatMap(Palette.init(rawValue:))
         let focus = try p.bool("focus")
         let compare = try p.bool("compare")
+        let hints = try p.bool("shortcuts")
         let outline = try p.bool("compare_outline")
         let match = try p.bool("match_crop")
         let picks = try p.bool("picks_only")
@@ -659,6 +682,7 @@ final class AgentCommands {
         if let legacy, compare == true { e.lastPanel = legacy }
         if target != e.workspace { e.navigate(target) }
         if let guidesName, let i = guides.firstIndex(of: guidesName) { e.grid = Int32(i) }
+        if let hints { e.setShortcuts(hints, remember: false) }
         if let outline { e.compareOutline = outline }
         if let match { e.matchCrop = match }
         if let film { e.reviewGrid?.setFilm(film == "all" ? nil : film) }
@@ -758,6 +782,7 @@ final class AgentCommands {
             var proposedNote: ReviewNote?
             if tool == "iris_edit" {
                 proposal = try p.bool("preview_only") ?? false
+                let newVersion = try p.bool("new_version") ?? false
                 let review = try p.review()
                 guard !p.input.isEmpty || review.specified else {
                     throw CommandError("Supply a crop, rotation, adjustment, reset, reason or pick.")
@@ -765,13 +790,13 @@ final class AgentCommands {
                 next = try p.proposed(for: doc)
                 let old = doc.revision
                 proposedNote = review.note(previous: doc.review, recipeChanged: old.edit != next.edit)
-                if !proposal, checkpoint(doc, recipe: next, note: proposedNote) {
+                if !proposal, checkpoint(doc, recipe: next, note: proposedNote, newVersion: newVersion) {
                     e.lastChange = nil
                     if !old.matches(next) {
                         e.cancelGesture()
                     }
                     e.updateTone()
-                    e.flash("Agent draft  ·  ⌘Z to undo")
+                    e.flash(newVersion ? "New version  ·  [ ] to switch in Compare" : "Agent draft  ·  ⌘Z to undo")
                 }
             } else {
                 kind = try p.text("kind", ["original", "edited", "overlay"]) ?? "edited"
@@ -788,10 +813,17 @@ final class AgentCommands {
                 try AgentImages.preview(pixels, sourceSize: sourceSize, edit: edit, kind: kind, maxPixel: limit)
             }
         case "iris_history":
-            guard let direction = try p.text("direction", ["undo", "redo"]) else {
-                throw CommandError("Specify undo or redo.")
+            guard let direction = try p.text("direction", ["undo", "redo", "previous_version", "next_version"]) else {
+                throw CommandError("Specify undo, redo, previous_version or next_version.")
             }
             try p.finish()
+            if direction.hasSuffix("_version") {
+                guard e.cycleVersion(direction == "next_version" ? 1 : -1) else {
+                    throw CommandError("No other version for this photo.")
+                }
+                settled(reply, ticket: e.token)
+                return
+            }
             guard e.travelHistory(forward: direction == "redo") else {
                 throw CommandError("No \(direction) step available.")
             }

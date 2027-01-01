@@ -216,6 +216,10 @@
                   "maxLength": 240,
                   "description": "One line for the person reviewing this photo. Explain the specific edit or pick. Empty clears the reason."
                 },
+                "new_version": {
+                  "type": "boolean",
+                  "description": "Keep the current recipe and its history. Apply this edit as a separate selectable version."
+                },
                 "pick": {
                   "type": "boolean",
                   "description": "Mark this photo as a recommended pick, or clear the pick."
@@ -326,7 +330,7 @@
     },
     {
       "name": "iris_edit",
-      "description": "Propose or apply one undoable draft. Returns a visual preview. Order: reset, quarter turn, straighten OR horizon, normalized crop, aspect, tones. Use reset=crop with crop coordinates measured on the original. Tones are absolute. No file writes.",
+      "description": "Propose or apply an edit. Use new_version to preserve the current draft as an alternative. Returns a visual preview. Order: reset, quarter turn, straighten OR horizon, normalized crop, aspect, tones. Use reset=crop with crop coordinates measured on the original. Tones are absolute. No file writes.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -432,6 +436,10 @@
             "maxLength": 240,
             "description": "One line for the person reviewing this photo. Explain the specific edit or pick. Empty clears the reason."
           },
+          "new_version": {
+            "type": "boolean",
+            "description": "Keep the current recipe and its history. Apply this edit as a separate selectable version."
+          },
           "pick": {
             "type": "boolean",
             "description": "Mark this photo as a recommended pick, or clear the pick."
@@ -456,7 +464,7 @@
     },
     {
       "name": "iris_history",
-      "description": "Undo or redo one step, including manual edits. Uses the same undo stack as the person editing.",
+      "description": "Use previous_version or next_version to cycle alternatives. Undo and redo operate within the active version, including manual edits.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -468,7 +476,9 @@
             "type": "string",
             "enum": [
               "undo",
-              "redo"
+              "redo",
+              "previous_version",
+              "next_version"
             ]
           }
         },
@@ -543,6 +553,10 @@
           },
           "compare": {
             "type": "boolean"
+          },
+          "shortcuts": {
+            "type": "boolean",
+            "description": "Show or hide the inline keyboard hints for this session."
           },
           "compare_outline": {
             "type": "boolean"

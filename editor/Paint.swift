@@ -463,9 +463,9 @@ extension Editor: NSViewToolTipOwner {
         let s = iris_Screen(
             width: bounds.width, height: bounds.height, mode: workspace.rawValue, outline: outline,
             count: Int32(files.count), index: Int32(index), first: first,
-            focus: focus ? 1 : 0)
+            focus: focus ? 1 : 0, shortcuts: showsShortcuts ? 1 : 0)
         if let a = scene, a.width == s.width, a.height == s.height, a.mode == s.mode, a.outline == s.outline,
-            a.count == s.count, a.index == s.index, a.first == s.first, a.focus == s.focus
+            a.count == s.count, a.index == s.index, a.first == s.first, a.focus == s.focus, a.shortcuts == s.shortcuts
         {
             return
         }
@@ -639,6 +639,8 @@ extension Editor: NSViewToolTipOwner {
         let tint = surface(r, kind, enabled: enabled, selected: t.id == 31 && horizon,
                            hot: hot, down: pressedControl == t.id)
         switch t.id {
+        case 90:
+            symbol("questionmark.circle", r.center, 15, hot || showsShortcuts ? ink : dim)
         case 9: textLabel("Choose folder", r, .control, tint, .center)
         case 1:
             let pack = iris_content(r.width, r.width, true, 12)
@@ -682,7 +684,7 @@ extension Editor: NSViewToolTipOwner {
         let look = doc.film?.title
         let capture = [doc.info.camera, doc.info.exposure].filter { !$0.isEmpty }
         let left = ([look].compactMap { $0 } + capture).joined(separator: "    ·    ")
-        let details = r.right(left.count < 52 && r.width > 820 && !before ? r.width / 2 + 90 : 293)
+        let details = r.right(293)
         textLabel(look ?? (left.isEmpty ? doc.format.label : left), details, .caption, look == nil ? muted : ink, mono: true)
         if let look, !capture.isEmpty {
             textLabel("    ·    " + capture.joined(separator: "    ·    "),
@@ -698,10 +700,6 @@ extension Editor: NSViewToolTipOwner {
             }
         }
         textLabel(batchProgress ?? state, r.right(118), .caption, doc.dirty && !before ? accent : muted, .right)
-        if left.count < 52 && r.width > 820 && !before && batchProgress == nil {
-            let prompt = focus ? "F   Back to edit" : horizon ? "Esc   Cancel" : "Hold Space for original"
-            textLabel(prompt, r, .caption, dim, .center)
-        }
     }
 
     private func frame(_ t: iris_Item, hot: Bool) {

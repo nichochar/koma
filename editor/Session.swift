@@ -65,7 +65,11 @@ final class Draft {
     let grid: CGSize?
     let film: FilmLook?
     var revision: iris_Recipe { didSet { generation &+= 1 } }
-    private(set) var review: ReviewNote?
+    var review: ReviewNote?
+    var versions = [PhotoVersion]()
+    var activeVersion = 0
+    var versionsPending = false
+    var lastAnswer: String?
     var undo = [Step]()
     var redo = [Step]()
     var dirty: Bool { revision.edit != iris_Recipe(info, record.edit).edit }
@@ -95,6 +99,7 @@ final class Draft {
         film = FilmLook(file.source)
         revision = iris_Recipe(meta, file.edit)
         guard iris_valid(&revision) else { throw ArchiveError.unrecognized(url) }
+        loadVersions()
     }
 
     func checkpoint(from old: iris_Recipe, align: Bool) {
@@ -115,6 +120,7 @@ final class Draft {
     func checkpoint(from old: iris_Recipe, align: Bool, review note: ReviewNote?) {
         if align { alignCrop(from: old) }
         if !revision.matches(old) || note != review {
+            if !versions.isEmpty { versionsPending = true }
             if undo.count == 150 { undo.removeFirst() }
             undo.append(Step(recipe: old, review: review))
             redo.removeAll()
@@ -124,6 +130,7 @@ final class Draft {
     }
 
     func travel(forward: Bool) {
+        if !versions.isEmpty { versionsPending = true }
         if forward, let next = redo.popLast() {
             undo.append(Step(recipe: revision, review: review))
             revision = next.recipe
@@ -184,6 +191,9 @@ final class Editor: NSView, NSWindowDelegate {
     var grid: Int32 = 0
     var focus = false
     var compareOutline = true
+    static let shortcutsKey = "showKeyboardShortcuts"
+    var showsShortcuts = UserDefaults.standard.bool(forKey: Editor.shortcutsKey)
+    var shortcutHeight: CGFloat { showsShortcuts && !files.isEmpty ? iris_shortcut_height() : 0 }
     var batchProgress: String? {
         didSet {
             if batchProgress == nil { reviewGrid?.refresh() }
@@ -226,6 +236,8 @@ final class Editor: NSView, NSWindowDelegate {
     private(set) var looks = [URL: FilmLook]()
     private var lookBatches = 0
     var loadingLooks: Bool { lookBatches > 0 }
+    var asking: EditRequest?
+    var askPopover: NSPopover?
     var filmCard: NSPopover?
     var filmCardClosed: TimeInterval = 0
     private var thumbEdits = [URL: Edit]()
@@ -295,6 +307,7 @@ final class Editor: NSView, NSWindowDelegate {
     private(set) var closing = false
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         closing = canLeave()
+        if closing { cancelQuestion() }
         return closing
     }
     func windowDidResignKey(_ notification: Notification) { cancelGesture() }
@@ -329,11 +342,11 @@ final class Editor: NSView, NSWindowDelegate {
             return false
         }
         if drag != nil { return false }
-        let count = drafts.values.filter(\.dirty).count
+        let count = drafts.values.filter { $0.dirty || $0.versionsPending }.count
         return count == 0
             || confirm(
                 "Discard unsaved edits?",
-                "There are unsaved edits on \(count) \(count == 1 ? "photo" : "photos"). Cancel to go back and save them.",
+                "There are unsaved edits or versions on \(count) \(count == 1 ? "photo" : "photos"). Cancel to go back and save them.",
                 "Discard edits")
     }
 
@@ -454,6 +467,7 @@ final class Editor: NSView, NSWindowDelegate {
         guard !saving, files.indices.contains(i) else { return }
         cancelGesture()
         filmCard?.close()
+        cancelQuestion()
         index = i
         reviewGrid?.refresh()
         before = false
@@ -738,5 +752,47 @@ final class Editor: NSView, NSWindowDelegate {
                 }
             }
         }
+    }
+}
+
+extension Editor {
+    func didTrash(_ trashed: Set<URL>) {
+        guard let current, trashed.contains(current) else { return }
+        let next = files.prefix(index).filter { !trashed.contains($0) }.count
+        cancelQuestion()
+        fetch.cancelAllOperations()
+        strip.cancelAllOperations()
+        lookScan.cancelAllOperations()
+        shootID = UUID()
+        loading.removeAll()
+        pending.removeAll()
+        lookBatches = 0
+        for url in trashed {
+            drafts.removeValue(forKey: url)
+            prepared.removeValue(forKey: url)
+            recordsWithEdits.remove(url)
+            savedPicks.remove(url)
+            failed.remove(url)
+            looks.removeValue(forKey: url)
+            thumbs.removeObject(forKey: url as NSURL)
+            thumbEdits.removeValue(forKey: url)
+        }
+        files.removeAll { trashed.contains($0) }
+        if files.isEmpty {
+            token += 1
+            index = 0
+            first = 0
+            preview = nil
+            rendered = nil
+            displayedTone = nil
+            problem = nil
+            canvasView = .crop
+            backdrop.clear()
+        } else {
+            select(min(next, files.count - 1))
+            scanLooks()
+        }
+        needsDisplay = true
+        flash(trashed.count == 1 ? "Moved to Trash" : "Moved \(trashed.count) files to Trash")
     }
 }

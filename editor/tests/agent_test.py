@@ -173,7 +173,10 @@ def run(harness, helper, root, stack):
         assert restyled["draft"] == view["draft"] and restyled["revision"] == rev
     assert call("contact_sheet", image=True)["test_image_digest"] != first_sheet["test_image_digest"]
     assert "detail" not in call("view", revision=rev, focus=False)
-    compare = call("view", revision=rev, compare=True, compare_outline=False)
+    hints = call("view", revision=rev, shortcuts=True)
+    assert hints["shortcuts"] and hints["revision"] == rev
+    compare = call("view", revision=rev, compare=True, compare_outline=False, shortcuts=False)
+    assert not compare["shortcuts"]
     assert compare["compare"] and not compare["compare_outline"] and compare["revision"] == rev
     closed_compare = call("view", revision=rev, compare=False, compare_outline=True)
     assert not closed_compare["compare"] and closed_compare["compare_outline"]
@@ -310,6 +313,20 @@ def run(harness, helper, root, stack):
     assert png.read_bytes() != before and (archive / png.name).read_bytes() == before
     call("restore", revision=saved["revision"], filename=png.name)
     assert png.read_bytes() == before
+    start = call("state")
+    target = dict(index=4, filename=png.name)
+    row = call("batch", revision=start["revision"], mode="inspect", items=[target], image=True)["photos"][0]
+    fork = dict(target, new_version=True, frame_revision=row["frame_revision"],
+                edit={"warmth": -25}, reason="Cool the window light.")
+    estimate = call("batch", revision=start["revision"], mode="preview_only", items=[fork], image=True)
+    assert call("state")["version_count"] == 1
+    result = call("batch", revision=start["revision"], mode="apply", items=[fork])["photos"][0]
+    assert result["draft"] == estimate["photos"][0]["proposal"] and result["version_index"] == 2
+    old = call("history", revision=call("state")["revision"], direction="previous_version")
+    assert old["version_index"] == 1 and not old["unsaved"]
+    new = call("history", revision=old["revision"], direction="next_version")
+    assert new["version_index"] == 2 and new["review"]["reason"] == fork["reason"]
+    assert new["unsaved"] and png.read_bytes() == before
     manual("disabled")
     call("state", error="paused")
     print(

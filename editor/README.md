@@ -33,7 +33,10 @@ Hold Shift for finer control. Double-click the scale or a color slider to reset 
 | ⇧G | Cycle the guides in Crop |
 | H | Trace a horizon or vertical edge |
 | X | Swap width and height of the crop |
-| [ / ] | Straighten by 0.1° |
+| [ / ] | Switch versions in Compare, straighten by 0.1° in Crop |
+| A or ⌘K | Ask AI in Compare. Return sends, Shift-Return adds a line and Esc cancels |
+| ⇧⌘J | Open Versions in Compare |
+| Delete | Review the files to move to Trash in Compare. Return confirms and Esc cancels |
 | ⌘[ / ⌘] | Rotate a quarter turn |
 | Space | Hold for the original, with the same framing when Match crop is on |
 | I | Show the Fujifilm settings the photo was shot with |
@@ -46,7 +49,7 @@ Hold Shift for finer control. Double-click the scale or a color slider to reset 
 | Return | Save and advance, or skip an unchanged photo |
 | R | Confirm restoration of the camera original |
 | ⌘J | Reveal in Finder |
-| ? | Show shortcut help |
+| ? | Show or hide the shortcut row. Koma remembers your choice. |
 
 Look below the photo for the output dimensions and save method. **Lossless
 eligible** means Koma can try a crop without re-encoding. **JPEG 98** means
@@ -73,6 +76,20 @@ the old explanation. Undo brings it back.
 If the crop changed, click the left photo to toggle its outline. Click the
 right photo to see the result alone. For a mix of framing and color edits,
 press **M** to match the crop on both sides and judge color in isolation.
+
+In Compare, press **A** to [ask for a new version](Automation.md#ask-ai-in-compare).
+Use the brackets to flip between options. The left pane always uses
+the camera original. To refine a version, switch to Crop or Adjust.
+Save and Save All render only the active version of each photo.
+
+**Delete** opens a confirmation listing the photo, any matching camera
+file and any verified rendered companions. Koma pairs one JPEG with one
+same-stem RAW in the same folder or the shoot’s RAW subfolder. Ambiguous
+pairs and camera DCIM folders are blocked. **Return** moves the files
+together into one folder in macOS Trash and advances to the next photo.
+**Esc** cancels. To recover, move the files from that folder back into
+the shoot, preserving the RAW subfolder. Hidden originals stay in place.
+Unsaved changes to the trashed photo close with it.
 
 Press **G** from any view to browse the shoot in the same window.
 Choose **Picks** to narrow Grid to the starred frames. Use the arrows to

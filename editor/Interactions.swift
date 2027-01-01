@@ -5,12 +5,13 @@ extension Editor {
         guard visible != (reviewGrid != nil), !saving, drag == nil else { return }
         if visible {
             guard !files.isEmpty else { return }
+            cancelQuestion()
             focus = false
             cancelGesture()
             filmCard?.close()
             setHover(0)
             let top = iris_header_height()
-            let gallery = ReviewGrid(editor: self, size: CGSize(width: bounds.width, height: bounds.height - top))
+            let gallery = ReviewGrid(editor: self, size: CGSize(width: bounds.width, height: bounds.height - top - shortcutHeight))
             gallery.setFrameOrigin(CGPoint(x: 0, y: top))
             reviewGrid = gallery
             addSubview(gallery)
@@ -34,6 +35,7 @@ extension Editor {
     // toggle or go back. Agent requests retain the revision-checked file.
     func navigate(_ destination: Workspace, selection: Int? = nil) {
         guard !saving, drag == nil, !files.isEmpty else { return }
+        if destination != .compare { cancelQuestion() }
         if destination == .grid { setGrid(true); return }
         if workspace == destination && !focus && zoom == nil { return }
         filmCard?.close()
@@ -65,6 +67,8 @@ extension Editor {
             allowed = !doc.revision.matches(doc.revision.changed(13, Double(mode)))
         case 16, 19: allowed = hasCompareOutline && !(canMatchCrop && matchCrop)
         case 34: allowed = canMatchCrop
+        case 39, 44: allowed = (draft?.versionCount ?? 1) > 1
+        case 36: allowed = draft != nil && asking == nil
         case 35: allowed = draft?.film != nil
         case 14: allowed = draft?.record.edit != nil
         case 17: allowed = draft?.dirty == true || drafts.values.contains(where: \.dirty)
@@ -82,12 +86,15 @@ extension Editor {
         12: "Swap aspect orientation   X", 13: "Reset this panel", 14: "Restore original   R",
         15: "Compare before and after   V", 16: "Toggle the crop outline   O", 17: "Save all edits…",
         18: "Review photos and picks   G", 35: "Film settings from the camera   I", 34: "Use the same framing to compare light and color   M",
+        36: "Move photo and matching RAW to Trash…   ⌫", 37: "Ask AI for another version   A",
+        38: "Compare versions   [ ]",
         30: "Drag the scale or scroll to straighten. Shift for precision. Double-click to level.",
         31: "Draw a line along a horizon or a vertical edge   H", 40: "Rule of thirds", 41: "Golden ratio",
         32: "Rotate left   ⌘[", 33: "Rotate right   ⌘]", 42: "Fine grid", 43: "Hide guides",
     ]
 
     func hint(_ id: Int32) -> String? {
+        if id == 90 { return (showsShortcuts ? "Hide" : "Show") + " keyboard shortcuts   ?" }
         if id == 1, let folder { return folder.lastPathComponent + "   ⌘O" }
         if id == 6, let doc = draft, doc.format.isCompanion, doc.dirty && doc.savePlan != 0 {
             return "Save \(doc.record.outputURL.lastPathComponent) beside the original   ⌘S"
@@ -135,7 +142,7 @@ extension Editor {
 
     func track(_ e: NSEvent) {
         let p = pointer(e)
-        if reviewGrid != nil && p.y >= iris_header_height() { setHover(0); return }
+        if let reviewGrid, reviewGrid.frame.contains(p) { setHover(0); return }
         let target = item(at: p)
         setHover(target?.id ?? 0)
         guard let target, canUse(target.id) else { NSCursor.arrow.set(); return }
@@ -281,6 +288,7 @@ extension Editor {
         if !fromMouse { setPressed(0) }
         let id = route(command)
         guard id != 0, drag == nil else { return }
+        if id == 90 { shortcuts(); return }
         if let destination = Workspace.allCases.first(where: { $0.command == id }) {
             navigate(destination, selection: reviewGrid?.selectedIndex)
             return
@@ -299,6 +307,10 @@ extension Editor {
         case 14: save(advance: false, restore: true)
         case 34: matchCrop.toggle()
         case 35: toggleFilmCard()
+        case 36: confirmTrash()
+        case 37: askForVersion()
+        case 38: showVersions()
+        case 39, 44: cycleVersion(id == 39 ? -1 : 1)
         case 16: compareOutline.toggle()
         case 17: saveAllDrafts()
         case 31:
@@ -315,6 +327,7 @@ extension Editor {
     func key(_ e: NSEvent) {
         if e.keyCode != 53 && (saving || drag != nil || e.modifierFlags.contains(.command)) { return }
         setPressed(0)
+        if e.keyCode == 53, asking != nil { cancelQuestion(); flash("Request cancelled"); return }
         if e.keyCode == 53, let filmCard, filmCard.isShown {
             filmCard.close()
             return
@@ -346,7 +359,6 @@ extension Editor {
             guard canUse(4) else { return }
             before = true
             needsDisplay = true
-        case 90: shortcuts()
         default: action(command)
         }
     }
@@ -362,7 +374,7 @@ extension Editor {
             change(id, value, coalesce: true)
         } else if !focus,
             let shelf = items.last(where: {
-                $0.kind == 0 && $0.value == 1 && $0.rect.maxY == bounds.maxY - (comparing ? 30 : 0)
+                $0.kind == 0 && $0.value == 1 && $0.rect.maxY == bounds.maxY - shortcutHeight
             }), shelf.rect.contains(p)
         {
             let next = iris_scroll_strip(&scrollAmount, delta, bounds.width, Int32(files.count), first)
@@ -374,29 +386,22 @@ extension Editor {
     }
 
     @objc func shortcuts() {
-        let alert = NSAlert()
-        alert.messageText = "Koma shortcuts"
-        alert.informativeText = """
-            ←  →      Browse photos, keeping unsaved edits
-            C / E      Crop / Adjust
-            V / O      Compare before and after / Toggle crop outline
-            X             Swap crop orientation
-            ⌘[ / ⌘]   Rotate left / right
-            G             Toggle the photo grid     ⇧G  Cycle guides
-            M             Match crop in Compare to check light and color
-            I               Film settings from the camera
-            H             Trace a horizon or vertical edge
-            [  ]            Straighten by 0.1°
-            Space     Hold for original
-            F              Full preview
-            Esc          Cancel gesture or return to editor
-            ⌘Z          Undo     ⇧⌘Z  Redo
-            ⌘S          Save this edit
-            Return    Open a Grid selection, otherwise save and advance
-            R             Restore the original
+        guard !saving, drag == nil, window?.attachedSheet == nil else { return }
+        setShortcuts(!showsShortcuts, remember: true)
+    }
 
-            Drag crop edges to resize. Option-drag to draw a new crop. Double-click the photo for detail, or a slider to reset. Shift-drag for finer control.
-            """
-        alert.runModal()
+    func setShortcuts(_ visible: Bool, remember: Bool) {
+        guard visible != showsShortcuts else { return }
+        showsShortcuts = visible
+        if remember { UserDefaults.standard.set(visible, forKey: Self.shortcutsKey) }
+        filmCard?.close()
+        setHover(0)
+        setPressed(0)
+        if let gallery = reviewGrid {
+            gallery.setFrameSize(CGSize(width: bounds.width, height: bounds.height - iris_header_height() - shortcutHeight))
+            gallery.needsLayout = true
+            gallery.needsDisplay = true
+        }
+        needsDisplay = true
     }
 }

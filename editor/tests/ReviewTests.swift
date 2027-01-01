@@ -16,6 +16,7 @@ enum ReviewTests {
             CGImageDestinationAddImage(file, context.makeImage()!, nil)
             precondition(CGImageDestinationFinalize(file))
         }
+        try CompareTests.checkVersionsAndTrash(fixtureURLs[0], in: folder.appendingPathComponent("Cases"))
         let originals = try fixtureURLs.map { try Data(contentsOf: $0) }
         editor.open(folder)
         EditorTests.wait("Review shoot") { editor.preview != nil }
@@ -63,10 +64,19 @@ enum ReviewTests {
                                          isARepeat: false, keyCode: code)!
             editor.reviewGrid!.keyDown(with: event)
         }
+        editor.setShortcuts(false, remember: false)
         let grid = editor.reviewGrid!
         precondition(grid.superview === editor && window.attachedSheet == nil)
         precondition(grid.frame.minY == iris_header_height() && grid.frame.maxY == editor.bounds.maxY)
-        let filters = grid.subviews.compactMap { $0 as? NSButton }
+        let buttons = grid.subviews.compactMap { $0 as? NSButton }
+        let help = buttons.first { $0.action == #selector(Editor.shortcuts) }!
+        let filters = buttons.filter { $0 !== help }
+        editor.setShortcuts(true, remember: false)
+        grid.layoutSubtreeIfNeeded()
+        precondition(help.isHidden && grid.frame.maxY + iris_shortcut_height() == editor.bounds.maxY)
+        editor.setShortcuts(false, remember: false)
+        grid.layoutSubtreeIfNeeded()
+        precondition(!help.isHidden && grid.frame.maxY == editor.bounds.maxY)
         let picks = filters.first { $0.title.hasPrefix("Picks") }!
         let all = filters.first { $0.title.hasPrefix("All") }!
         precondition(filters.count == 2 && all.state == .on && picks.isEnabled)

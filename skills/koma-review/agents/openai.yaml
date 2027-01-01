@@ -1,4 +1,4 @@
 interface:
   display_name: "Koma Photo Review"
-  short_description: "Crop and review photos in Koma with per-frame notes"
-  default_prompt: "Use $koma-review to crop this shoot in Koma and show me the drafts in Compare."
+  short_description: "Review framing, light and color in Koma with per-frame notes"
+  default_prompt: "Use $koma-review to edit this shoot in Koma and show me the drafts in Compare."

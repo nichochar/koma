@@ -63,7 +63,10 @@ final class Koma: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return editor.canLeave() ? .terminateNow : .terminateCancel
     }
 
-    func applicationWillTerminate(_ notification: Notification) { bridge?.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        editor?.cancelQuestion()
+        bridge?.stop()
+    }
 
     private func connect(_ mode: String) {
         commands.enabled = mode != "off"
@@ -127,7 +130,10 @@ final class Koma: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         #endif
         guard item.action == #selector(performCommand(_:)), let editor else { return true }
         let id = Int32(item.tag)
-        if id == 90 { return true }
+        if id == 90 {
+            item.title = editor.showsShortcuts ? "Hide Keyboard Shortcuts" : "Show Keyboard Shortcuts"
+            return !editor.saving && editor.drag == nil && !editor.files.isEmpty
+        }
         if id == 91 { return editor.current != nil }
         if Workspace.allCases.contains(where: { $0.command == id }) {
             item.state = editor.workspace.command == id ? .on : .off
@@ -190,6 +196,7 @@ final class Koma: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         command(file, "Save Edit", "s", 6)
         command(file, "Save All Edits…", "S", 17)
         command(file, "Restore Original…", "", 14)
+        command(file, "Move Photo to Trash…", "\u{8}", 36)
         file.addItem(.separator())
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = menu("Edit")
@@ -217,6 +224,9 @@ final class Koma: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         view.addItem(.separator())
         Palette.install(in: view, editor: editor)
         let agents = menu("Agents")
+        command(agents, "Ask AI for a Version…", "k", 37)
+        command(agents, "Versions…", "J", 38)
+        agents.addItem(.separator())
         accessStatus = agents.addItem(withTitle: "Local access", action: nil, keyEquivalent: "")
         agents.addItem(.separator())
         for (title, mode) in [("Pause Access", "off"), ("Drafts Only", "drafts"), ("Edit and Save", "full")] {
@@ -229,7 +239,7 @@ final class Koma: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         agents.addItem(withTitle: "Connect an Agent…", action: #selector(agentHelp), keyEquivalent: "").target =
             self
         let help = menu("Help")
-        command(help, "Koma Shortcuts", "?", 90)
+        command(help, "Show Keyboard Shortcuts", "?", 90)
         NSApp.mainMenu = bar
     }
 }

@@ -49,22 +49,57 @@ extension Editor {
         case .photo: comparePicture(r, original: t.value == 1)
         case .caption: compareCaption(r, original: t.value == 1)
         case .details: compareDetails(r)
-        case .shortcuts:
-            var keys = "← →  Browse      Space  Original"
-            if !focus && canUse(16) { keys += "      O  Outline" }
-            if !focus && canMatchCrop { keys += "      M  Match crop" }
-            keys += focus ? "      F  Compare" : "      F  Solo"
-            keys += "      G  Grid      V  Edit"
-            textLabel(batchProgress ?? keys, r, .caption, batchProgress == nil ? muted : Palette.current.secondary, .center)
+        case .shortcuts: drawShortcuts(in: r)
         }
+    }
+
+    private func drawShortcuts(in rect: CGRect) {
+        var keys = ["← →  Browse", "Space  Original"]
+        switch workspace {
+        case .compare:
+            if !focus {
+                if hasCompareOutline { keys.append("O  Outline") }
+                if canMatchCrop { keys.append("M  Match crop") }
+                keys += ["A  Ask AI", "[ ]  Versions", "⌫  Trash"]
+            }
+            keys.append(focus ? "F  Compare" : "F  Solo")
+        case .crop:
+            keys += ["X  Swap ratio", "[ ]  Straighten", "⇧G  Guides", horizon ? "Esc  Cancel" : "H  Horizon", "F  Solo"]
+        case .adjust:
+            keys += ["Shift  Fine adjustment", "Double-click  Reset slider", "⌘Z  Undo", "F  Solo"]
+        case .grid:
+            keys = ["← ↑ ↓ →  Browse", "Return  Compare", "C  Crop", "E  Adjust", "Esc  Back"]
+        }
+        if workspace != .grid { keys += ["G  Grid", "Return  Save & advance"] }
+        let spacing = "      "
+        while keys.count > 1 && chromeWidth(keys.joined(separator: spacing), .caption) > rect.width {
+            keys.removeLast()
+        }
+        textLabel(keys.joined(separator: spacing), rect, .caption, muted, .center)
     }
 
     private func compareButton(_ t: iris_Item, hot: Bool) {
         let r = t.rect
         let enabled = canUse(t.id)
+        if (36...38).contains(t.id) {
+            let shade = surface(r, t.id == 36 ? .quiet : .button, enabled: enabled,
+                                hot: hot, down: pressedControl == t.id)
+            switch t.id {
+            case 36: symbol("trash", r.center, 15, shade)
+            case 37:
+                iconTitle(asking == nil ? "sparkles" : "stop.circle", asking == nil ? "Ask AI" : "Stop",
+                          r, shade, compact: true)
+            default:
+                let number = (draft?.activeVersion ?? 0) + 1
+                let count = draft?.versionCount ?? 1
+                let title = count > 1 ? "V\(number) of \(count)" : "Versions"
+                iconTitle("square.stack", title, r, shade, compact: true)
+            }
+            return
+        }
         let matched = t.id == 34
         let selected = matched ? matchCrop : compareOutline
-        let shade = surface(r, .quiet, enabled: enabled, selected: selected, hot: hot, down: pressedControl == t.id)
+        let shade = surface(r, .button, enabled: enabled, selected: selected, hot: hot, down: pressedControl == t.id)
         iconTitle(matched ? "rectangle.on.rectangle" : "viewfinder",
                   matched ? "Match crop" : "Outline", r, shade, compact: true)
     }
@@ -134,14 +169,17 @@ extension Editor {
         var text = title
         if let width, let height {
             text += "  ·  \(Int(width.rounded())) × \(Int(height.rounded()))"
-            if !unadjusted { text += String(format: "  ·  %.1f MP", width * height / 1_000_000) }
+            if !unadjusted {
+                let full = text + String(format: "  ·  %.1f MP", width * height / 1_000_000)
+                if chromeWidth(full, .caption) + 2 <= area.width { text = full }
+            }
         }
-        textLabel(text, area, .caption, unadjusted ? muted : Palette.current.secondary, .center, mono: true)
+        textLabel(text, area, .caption, muted, .center, mono: true)
     }
 
     private func compareDetails(_ r: CGRect) {
         let leftWidth = min(224.0, r.width * 0.19)
-        let left = CGRect(x: r.minX + 20, y: r.midY - 23, width: leftWidth, height: 24)
+        let left = CGRect(x: r.minX + 20, y: r.midY - (draft?.film == nil ? 23 : 34), width: leftWidth, height: 24)
         let name = current?.lastPathComponent ?? ""
         let picked = draft?.review?.pick == true
         if picked { symbol("star.fill", CGPoint(x: left.minX + 6, y: left.midY), 11, Palette.current.accent) }
@@ -151,14 +189,17 @@ extension Editor {
                       doc.dirty ? Palette.current.secondary : muted)
             let divider = left.maxX + 16
             box(CGRect(x: divider, y: r.midY - 20, width: 1, height: 40), rule)
-            let middle = CGRect(x: divider + 20, y: r.minY + 5, width: r.maxX - divider - 186, height: r.height - 10)
-            drawComparison(doc, in: middle)
+            let middle = CGRect(x: divider + 20, y: r.minY + 5, width: r.maxX - divider - 232, height: r.height - 10)
+            if let progress = batchProgress ?? (asking == nil ? nil : "Asking Codex…   Esc to cancel") {
+                textLabel(progress, middle, .label, muted)
+            } else { drawComparison(doc, in: middle) }
         }
         textLabel("\(index + 1) / \(files.count)", CGRect(x: r.maxX - 119, y: r.minY, width: 72, height: r.height), .control, ink, .center, mono: true)
     }
 
     private func compareSaveStatus(_ doc: Draft) -> String {
         if doc.dirty { return "Unsaved · \(doc.pendingStatus)" }
+        if doc.versionsPending { return "Unsaved alternatives" }
         guard doc.record.edit != nil else { return "Original \(doc.format.label)" }
         return doc.record.lossless ? "Saved losslessly" : "Saved · \(doc.format.outputLabel)"
     }
@@ -174,8 +215,7 @@ extension Editor {
         // Keep each value beside its label when the line wraps.
         let labels = changes.map { $0.replacingOccurrences(of: " ", with: "\u{00a0}") }
         let settings = ReviewText(labels.joined(separator: "\u{2003}\u{2002}"), in: rect,
-                                  roles: reason.isEmpty ? [.label, .caption] : [.caption],
-                                  tint: reason.isEmpty ? ink : muted, digits: true)
+                                  roles: [.caption], tint: color(0x929292), digits: true)
         let gap = changes.isEmpty || reason.isEmpty ? 0.0 : 5.0
         let remaining = rect.insetBy(dx: 0, dy: (settings.height + gap) / 2)
         let note = ReviewText(reason, in: remaining, roles: [.review, .label, .caption], tint: ink)

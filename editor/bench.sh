@@ -24,7 +24,7 @@ export XDG_CACHE_HOME="$root/.local/build"
 )
 sources=("$src"/{Models,Archive,Imaging,Session,Paint,Interactions,Window,AgentCommands,AgentImages,AgentSocket}.swift)
 if [[ -f "$src/Palette.swift" ]]; then sources+=("$src/Palette.swift" "$src/KomaMark.swift"); fi
-for extra in SaveAll ReviewGrid Compare Film FilmCard; do if [[ -f "$src/$extra.swift" ]]; then sources+=("$src/$extra.swift"); fi; done
+for extra in Versions Ask Trash SaveAll ReviewGrid Compare Film FilmCard; do if [[ -f "$src/$extra.swift" ]]; then sources+=("$src/$extra.swift"); fi; done
 xcrun swiftc -swift-version 5 -target arm64-apple-macosx15.0 -parse-as-library \
     -module-cache-path "$root/.local/swift-cache" -O -whole-module-optimization \
     "${sources[@]}" \
